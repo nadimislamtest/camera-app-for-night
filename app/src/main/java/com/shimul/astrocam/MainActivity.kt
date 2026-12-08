@@ -387,7 +387,7 @@ private fun AstroCamApp() {
                             val rawFiles = mutableListOf<File>()
                             val start = System.currentTimeMillis()
                             try {
-                                val frameCount = if (rawCaptureEnabled && rawAvailable) captureFrames.coerceIn(3, 10) else captureFrames.coerceIn(3, 30)
+                                val frameCount = if (rawCaptureEnabled && rawAvailable) captureFrames.coerceIn(3, 4) else captureFrames.coerceIn(3, 30)
                                 if (timerSeconds > 0) {
                                     for (seconds in timerSeconds downTo 1) {
                                         status = "Self timer: $seconds"
@@ -591,7 +591,7 @@ private fun CameraPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("RAW + JPEG / DNG", color = Color.White, fontSize = 12.sp)
-                        Text(if (rawAvailable) "RAW burst: up to 10 full-resolution DNG + JPEG frames" else "RAW not reported by active camera", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+                        Text(if (rawAvailable) "RAW sensor stack: 3–4 full-resolution DNG frames (memory-safe)" else "RAW not reported by active camera", color = Color(0xFF9AA6C4), fontSize = 10.sp)
                     if (rawAvailable && rawCaptureEnabled) Text("Each DNG is preserved as an original; star alignment and stacking use the paired JPEG frames. Native DNG-domain stacking is not claimed.", color = Color(0xFF8792AF), fontSize = 10.sp)
                     }
                     Switch(checked = rawCaptureEnabled, onCheckedChange = onRawCapture, enabled = rawAvailable && !busy)
