@@ -134,6 +134,7 @@ private fun AstroCamApp() {
     var darkTheme by remember { mutableStateOf(prefs.getBoolean("amoled", true)) }
     var saveOriginals by remember { mutableStateOf(prefs.getBoolean("originals", false)) }
     var autoEnhance by remember { mutableStateOf(prefs.getBoolean("enhance", true)) }
+    var lastHistogram by remember { mutableStateOf<AstroAdvancedProcessor.Histogram?>(null) }
     var editorSettings by remember { mutableStateOf(EditorSettings(
         denoise = prefs.getFloat("editor_denoise", 0.25f),
         sharpening = prefs.getFloat("editor_sharpen", 0.20f),
@@ -441,6 +442,7 @@ private fun AstroCamApp() {
                                 val bitmap = withContext(Dispatchers.Default) { AstroImageEditor.apply(stackedBitmap, editorSettings) }
                                 stackedBitmap.recycle()
                                 progress = 0.94f
+                                lastHistogram = withContext(Dispatchers.Default) { AstroAdvancedProcessor.histogram(bitmap) }
                                 val uri = withContext(Dispatchers.IO) { saveBitmap(context, bitmap) }
                                 savedUri = uri
                                 bitmap.recycle()
@@ -491,7 +493,7 @@ private fun AstroCamApp() {
                     padding, darkTheme, { darkTheme = it; prefs.edit().putBoolean("amoled", it).apply() },
                     saveOriginals, { saveOriginals = it; prefs.edit().putBoolean("originals", it).apply() },
                     autoEnhance, { autoEnhance = it; prefs.edit().putBoolean("enhance", it).apply() },
-                    deviceInfo, editorSettings = editorSettings,
+                    deviceInfo, editorSettings = editorSettings, histogram = lastHistogram,
                     onEditorSettings = { value ->
                         editorSettings = value
                         prefs.edit()
@@ -737,7 +739,7 @@ private fun GalleryPhotoRow(photo: Pair<String, Uri>, onOpen: (Uri) -> Unit, onS
 private fun SettingsPage(
     padding: PaddingValues, amoled: Boolean, onAmoled: (Boolean) -> Unit,
     originals: Boolean, onOriginals: (Boolean) -> Unit, enhance: Boolean, onEnhance: (Boolean) -> Unit,
-    capabilities: String, editorSettings: EditorSettings, onEditorSettings: (EditorSettings) -> Unit,
+    capabilities: String, editorSettings: EditorSettings, histogram: AstroAdvancedProcessor.Histogram?, onEditorSettings: (EditorSettings) -> Unit,
     status: String, onBackup: () -> Unit, onRestore: () -> Unit, onReset: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -753,6 +755,8 @@ private fun SettingsPage(
         }
         Divider(color = Color(0xFF293149))
         Text("IMAGE PROCESSING STUDIO", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        Text("LIVE HISTOGRAM • LAST PROCESSED IMAGE", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        if (histogram != null) HistogramPanel(histogram) else Text("Capture a photo to view its histogram here.", color = Color(0xFF8792AF), fontSize = 10.sp)
         Text("These controls are applied to the final stacked JPEG. Original DNG/JPEG frames remain unchanged.", color = Color(0xFF8792AF), fontSize = 10.sp)
         EditorSlider("Noise reduction", editorSettings.denoise, 0f..1f) { onEditorSettings(editorSettings.copy(denoise = it)) }
         EditorSlider("Star/detail sharpening", editorSettings.sharpening, 0f..1f) { onEditorSettings(editorSettings.copy(sharpening = it)) }
@@ -778,6 +782,25 @@ private fun SettingsPage(
         }
         OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) { Text("Reset preferences") }
         Text("ZIP backup includes preferences, capture history, processed photos and saved original frames. Restore adds photos to Pictures/AstroCam.", color = Color(0xFF8792AF), fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun HistogramPanel(data: AstroAdvancedProcessor.Histogram) {
+    Surface(color = Color(0xFF080D19), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+        Canvas(Modifier.fillMaxWidth().height(112.dp).padding(8.dp)) {
+            val maxCount = (data.luminance.maxOrNull() ?: 1).coerceAtLeast(1).toFloat()
+            val series = listOf(data.red to Color(0xFFFF7070), data.green to Color(0xFF70E6A0), data.blue to Color(0xFF78A9FF), data.luminance to Color.White)
+            for ((values, tint) in series) {
+                for (i in 0 until 255) {
+                    val x1 = size.width * i / 255f
+                    val x2 = size.width * (i + 1) / 255f
+                    val y1 = size.height - size.height * values[i] / maxCount
+                    val y2 = size.height - size.height * values[i + 1] / maxCount
+                    drawLine(tint.copy(alpha = if (tint == Color.White) 0.85f else 0.45f), Offset(x1,y1), Offset(x2,y2), strokeWidth = 1.dp.toPx())
+                }
+            }
+        }
     }
 }
 
