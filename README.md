@@ -1,40 +1,45 @@
-# AstroCam Premium 2.0
+# AstroCam Premium 3.0
 
-Native Android night-sky camera for HONOR 400 and compatible Android devices. The app works on-device and does not require an account, cloud service or network permission.
+Native Android night-sky camera for HONOR 400 and compatible Android devices. Processing runs on-device; the app does not require an account or cloud service.
 
 ## Build
-GitHub Actions builds a debug APK on pushes to the default branch. Open **Actions → AstroCam Android APK → Artifacts**.
+GitHub Actions builds a debug APK on pushes to `main`, `master`, and the v3 development branch. Open **Actions → AstroCam Android APK → Artifacts**.
 
 ## Capture
-- Five presets: Milky Way, Star Field, Star Trails, Nightscape, Moon & Planet.
-- Configurable 3–30 frame JPEG stacks, interval and self-timer.
-- RAW-capable devices can capture a burst of up to 10 full-resolution DNG + JPEG pairs per session. DNG originals are preserved in Pictures/AstroCam; the paired JPEG frames are aligned and stacked to produce the preview/result.
-- Manual ISO, sensor exposure time, focus and white balance when the active camera advertises the relevant Camera2 capability.
-- Zoom, exposure compensation, torch, tap-to-focus and composition grid.
-- Camera2 capability report for rear cameras, including manual sensor and RAW capability, ISO/exposure ranges, focal length, JPEG size, focus distance and stabilization metadata.
+- Milky Way, Star Field, Star Trails, Nightscape, Moon & Planet presets.
+- Configurable JPEG bursts and self-timer.
+- When CameraX reports RAW+JPEG support, captures 3–4 full-resolution DNG/JPEG pairs per session. DNGs are preserved in Pictures/AstroCam.
+- Manual ISO, shutter, focus and white balance only when advertised by the active Camera2 camera.
+- Zoom, exposure compensation, torch, tap-to-focus, grid and camera capability report.
 
-## On-device processing
-- Translation plus limited rotation registration (search range ±3°) for star-field stacks.
-- Robust temporal averaging to reduce transient noise and outliers.
-- Brightest-pixel RGB composite for Star Trails.
-- Adaptive aggregate-memory budget based on frame count and sensor resolution.
-- Finishing pass with edge-aware noise reduction, isolated hot-pixel suppression, sharpening, contrast, saturation and black/white-point controls.
-- Image Processing Studio sliders are saved in preferences and included in ZIP backup/restore.
-- JPEG output saved to Pictures/AstroCam.
+## RAW sensor pipeline
+- Reads uncompressed, single-plane CFA DNG/TIFF data with 8- or 16-bit samples and strip storage.
+- Applies black-level subtraction and matched dark-DNG subtraction in the Bayer sensor plane.
+- Registers Bayer frames using even-pixel translation and coarse full-field rotation while preserving CFA parity.
+- Robustly rejects extreme temporal outliers and averages sensor samples before demosaicing.
+- Unsupported DNG compression/layouts fail explicitly; the app does not silently pretend a JPEG preview is RAW data. RAW capture may be unavailable on some camera modules.
+- RAW dark calibration is only applied when the saved dark frame matches the current ISO and exposure settings.
 
-## Calibration and storage
-- Lens-covered dark-frame capture with ISO/exposure matching and basic JPEG-domain subtraction.
-- Optional preservation of original JPEG frames.
-- Gallery, capture history and ZIP backup/restore of settings, sessions, processed photos, original frames and saved dark-frame calibration.
-- DNG files are stored as originals and included when the platform exposes them through the AstroCam media collection.
+## Image processing studio
+- RGB and luminance histogram for the latest processed image.
+- Linked RGB tone curve with adjustable shadow, dark and highlight points.
+- Generic radial lens-distortion correction control.
+- Conservative automatic sky-likelihood mask used to increase noise reduction in likely sky regions.
+- Edge-aware denoise, hot-pixel heuristic, sharpening, contrast, saturation and black/white point.
+- Settings are persisted and included in ZIP backup/restore.
+
+## Star alignment and optics
+- JPEG stack registration searches field rotation up to ±15°.
+- RAW CFA registration uses a coarser ±10° search in 2° increments with even-pixel sampling to preserve Bayer colour planes.
+- Radial correction is generic and user-adjustable; it is not a calibrated HONOR lens profile.
 
 ## Important limitations
-- RAW burst capture preserves multiple DNG files, but **does not yet perform native DNG/RAW sensor-domain stacking**. The processed stack uses the paired JPEG outputs. A proper RAW stack requires a DNG/RAW decoder and sensor-level calibration pipeline.
-- Dark-frame subtraction is JPEG-domain subtraction, not calibrated RAW dark-current correction.
-- Registration is limited to translation and small rotation; there is no full field-rotation, lens-distortion or perspective correction.
-- No automatic sky/foreground segmentation or horizon mask, calibrated sensor hot-pixel map, full RAW-domain calibration, or professional parametric curves editor yet. The finishing controls are a practical JPEG-domain toolset, not a replacement for a desktop RAW editor.
-- CameraX/Camera2 features depend on what the phone firmware exposes to third-party apps. A successful build does not confirm real-device camera behavior; physical HONOR 400 testing is still required.
-- Image quality depends on the selected camera, tripod stability, exposure limits, sky darkness, weather and light pollution. This app cannot create telescope-grade detail.
+- DNG support currently targets uncompressed single-plane CFA DNGs. Compressed/linear DNG variants, unusual CFA layouts, per-channel black-level maps and some manufacturer-specific tags may be rejected or need further support.
+- The sky/foreground mask is a conservative colour-and-position heuristic, not semantic segmentation. It can misclassify blue foreground objects or unusual skies; manual horizon refinement is not yet available.
+- Tone curves are linked across RGB channels; independent per-channel curves, draggable curve points and a full parametric editor are not yet implemented.
+- Optical correction is generic radial correction, not lens-profile calibration or tangential distortion correction.
+- Full-field rotation registration is a coarse search and can crop/soften edges; it is not equivalent to advanced astrometric registration.
+- CameraX/Camera2 capabilities vary by phone firmware and active camera. A successful build does not confirm physical HONOR 400 behavior; real-device testing is still required.
 
-## Backup
-ZIP export includes app preferences, capture history, processed AstroCam photos, saved original frames and dark-frame calibration. Restore imports supported photos into Pictures/AstroCam.
+## Gallery and backup
+Gallery, capture history, ZIP backup/restore of preferences, sessions, processed photos, original frames and calibration files.
