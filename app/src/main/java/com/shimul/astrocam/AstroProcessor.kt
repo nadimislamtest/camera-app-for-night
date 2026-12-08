@@ -87,7 +87,6 @@ internal object AstroProcessor {
                 output[outIndex] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
-        compatible.forEach { it.recycle() }
         val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         result.setPixels(output, 0, width, 0, 0, width, height)
         return Result(result, shifts.size, shifts)
