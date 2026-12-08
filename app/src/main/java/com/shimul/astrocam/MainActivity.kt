@@ -140,7 +140,12 @@ private fun AstroCamApp() {
         contrast = prefs.getFloat("editor_contrast", 1.05f),
         saturation = prefs.getFloat("editor_saturation", 1.08f),
         blackPoint = prefs.getFloat("editor_black", 0f),
-        whitePoint = prefs.getFloat("editor_white", 255f)
+        whitePoint = prefs.getFloat("editor_white", 255f),
+        radialDistortion = prefs.getFloat("editor_radial", 0f),
+        skyProtection = prefs.getFloat("editor_sky", 0f),
+        curveShadows = prefs.getFloat("curve_shadows", 64f),
+        curveDarks = prefs.getFloat("curve_darks", 128f),
+        curveLights = prefs.getFloat("curve_lights", 192f)
     )) }
     var deviceInfo by remember { mutableStateOf("Checking camera capabilities…") }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
@@ -492,7 +497,9 @@ private fun AstroCamApp() {
                         prefs.edit()
                             .putFloat("editor_denoise", value.denoise).putFloat("editor_sharpen", value.sharpening)
                             .putFloat("editor_contrast", value.contrast).putFloat("editor_saturation", value.saturation)
-                            .putFloat("editor_black", value.blackPoint).putFloat("editor_white", value.whitePoint).apply()
+                            .putFloat("editor_black", value.blackPoint).putFloat("editor_white", value.whitePoint)
+                            .putFloat("editor_radial", value.radialDistortion).putFloat("editor_sky", value.skyProtection)
+                            .putFloat("curve_shadows", value.curveShadows).putFloat("curve_darks", value.curveDarks).putFloat("curve_lights", value.curveLights).apply()
                     },
                     status = status, onBackup = { backupLauncher.launch("AstroCam_Full_Backup.zip") },
                     onRestore = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
