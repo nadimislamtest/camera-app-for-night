@@ -30,6 +30,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -48,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -131,6 +134,8 @@ private fun AstroCamApp() {
     var torchEnabled by remember { mutableStateOf(false) }
     var captureFrames by remember { mutableIntStateOf(prefs.getInt("capture_frames", 12).coerceIn(3, 30)) }
     var timerSeconds by remember { mutableIntStateOf(prefs.getInt("timer_seconds", 0).coerceIn(0, 10)) }
+    var showGrid by remember { mutableStateOf(prefs.getBoolean("show_grid", true)) }
+    var frameIntervalMs by remember { mutableIntStateOf(prefs.getInt("frame_interval_ms", 500).coerceIn(250, 2000)) }
     fun refreshGallery() {
         scope.launch(Dispatchers.IO) {
             val rows = mutableListOf<Pair<String, Uri>>()
@@ -203,6 +208,8 @@ private fun AstroCamApp() {
                     status = status,
                     remaining = remaining,
                     saved = savedUri != null,
+                    showGrid = showGrid, onShowGrid = { showGrid = it; prefs.edit().putBoolean("show_grid", it).apply() },
+                    frameIntervalMs = frameIntervalMs, onFrameInterval = { frameIntervalMs = it; prefs.edit().putInt("frame_interval_ms", it).apply() },
                     cameraError = cameraError,
                     zoomRatio = zoomRatio, maxZoom = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 1f,
                     onZoom = { value -> zoomRatio = value; camera?.cameraControl?.setZoomRatio(value) },
@@ -249,7 +256,7 @@ private fun AstroCamApp() {
                                     val eta = avg * (frameCount - index - 1) + 8
                                     remaining = String.format(Locale.US, "%02d:%02d", eta / 60, eta % 60)
                                     status = "Capturing frame ${index + 1} of $frameCount"
-                                    if (index < frameCount - 1) delay(selectedMode.gapMs)
+                                    if (index < frameCount - 1) delay(frameIntervalMs.toLong())
                                 }
                                 status = if (selectedMode == AstroMode.STAR_TRAILS) "Compositing star trails" else "Aligning stars and robust stacking"
                                 val processed = withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance) }
@@ -282,6 +289,23 @@ private fun AstroCamApp() {
                 )
                 AppPage.GALLERY -> GalleryPage(padding, gallery, sessions, onRefresh = { refreshGallery() }, onOpen = { uri ->
                     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                }, onShare = { uri ->
+                    runCatching {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/jpeg"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(send, "Share AstroCam photo"))
+                    }
+                }, onDelete = { uri ->
+                    scope.launch(Dispatchers.IO) {
+                        val deleted = runCatching { context.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+                        withContext(Dispatchers.Main) {
+                            status = if (deleted) "Photo deleted" else "Could not delete photo"
+                            refreshGallery()
+                        }
+                    }
                 })
                 AppPage.SETTINGS -> SettingsPage(
                     padding, darkTheme, { darkTheme = it; prefs.edit().putBoolean("amoled", it).apply() },
@@ -304,6 +328,8 @@ private fun CameraPage(
     padding: PaddingValues, hasCamera: Boolean, permissionLauncher: () -> Unit,
     selectedMode: AstroMode, onMode: (AstroMode) -> Unit, busy: Boolean, progress: Float,
     status: String, remaining: String, saved: Boolean, cameraError: String?,
+    showGrid: Boolean, onShowGrid: (Boolean) -> Unit,
+    frameIntervalMs: Int, onFrameInterval: (Int) -> Unit,
     zoomRatio: Float, maxZoom: Float, onZoom: (Float) -> Unit,
     exposureIndex: Int, minExposure: Int, maxExposure: Int, onExposure: (Int) -> Unit,
     torchEnabled: Boolean, onTorch: (Boolean) -> Unit,
@@ -320,7 +346,21 @@ private fun CameraPage(
             Surface(shape = CircleShape, color = Color(0xFF153B35)) { Text("ON-DEVICE", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = Color(0xFF65E4C5), fontSize = 10.sp) }
         }
         Box(Modifier.fillMaxWidth().weight(1f).defaultMinSize(minHeight = 220.dp)) {
-            if (hasCamera) CameraPreview(Modifier.fillMaxSize(), previewReady)
+            if (hasCamera) {
+                CameraPreview(Modifier.fillMaxSize(), previewReady)
+                if (showGrid) Canvas(Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val line = Color.White.copy(alpha = 0.48f)
+                    for (i in 1..2) {
+                        val x = w * i / 3f
+                        val y = h * i / 3f
+                        drawLine(line, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
+                        drawLine(line, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+                    }
+                    drawCircle(line, radius = 5.dp.toPx(), center = Offset(w / 2f, h / 2f), style = Stroke(width = 1.dp.toPx()))
+                }
+            }
             else Box(Modifier.fillMaxSize().background(Color(0xFF10182A), RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.CameraAlt, null, tint = Color(0xFF9B8CFF), modifier = Modifier.size(42.dp))
@@ -338,6 +378,7 @@ private fun CameraPage(
             Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("CAMERA CONTROLS", color = Color(0xFF9AA6C4), fontSize = 10.sp, modifier = Modifier.weight(1f))
+                FilterChip(selected = showGrid, onClick = { onShowGrid(!showGrid) }, label = { Text("Grid") })
                     TextButton(onClick = { onZoom(1f); onExposure(0); onTorch(false) }) { Text("Reset") }
                     TextButton(onClick = { onTorch(!torchEnabled) }) { Icon(if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff, null); Text("Torch") }
                 }
@@ -345,6 +386,8 @@ private fun CameraPage(
                 Slider(value = zoomRatio.coerceIn(1f, maxZoom.coerceAtLeast(1f)), onValueChange = onZoom, valueRange = 1f..maxZoom.coerceAtLeast(1.01f), enabled = maxZoom > 1.01f)
                 Text("Exposure compensation  $exposureIndex EV steps", color = Color.White, fontSize = 12.sp)
                 Slider(value = exposureIndex.toFloat().coerceIn(minExposure.toFloat(), maxExposure.toFloat()), onValueChange = { onExposure(it.toInt()) }, valueRange = minExposure.toFloat()..maxExposure.coerceAtLeast(minExposure + 1).toFloat(), enabled = maxExposure > minExposure)
+                Text("Frame interval: " + String.format(Locale.US, "%.2f sec", frameIntervalMs / 1000f), color = Color.White, fontSize = 12.sp)
+                Slider(value = frameIntervalMs.toFloat(), onValueChange = { onFrameInterval(it.toInt().coerceIn(250, 2000)) }, valueRange = 250f..2000f, steps = 6)
                 Text("Frames per stack: $captureFrames", color = Color.White, fontSize = 12.sp)
                 Slider(value = captureFrames.toFloat(), onValueChange = { onCaptureFrames(it.toInt().coerceIn(3, 30)) }, valueRange = 3f..30f, steps = 26)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -384,7 +427,7 @@ private fun CameraPage(
 }
 
 @Composable
-private fun GalleryPage(padding: PaddingValues, photos: List<Pair<String, Uri>>, sessions: List<CaptureSession>, onRefresh: () -> Unit, onOpen: (Uri) -> Unit) {
+private fun GalleryPage(padding: PaddingValues, photos: List<Pair<String, Uri>>, sessions: List<CaptureSession>, onRefresh: () -> Unit, onOpen: (Uri) -> Unit, onShare: (Uri) -> Unit, onDelete: (Uri) -> Unit) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("Your Astro Gallery", color = Color.White, fontSize = 22.sp); Text("${photos.size} saved images", color = Color(0xFF9AA6C4), fontSize = 12.sp) }
@@ -401,7 +444,7 @@ private fun GalleryPage(padding: PaddingValues, photos: List<Pair<String, Uri>>,
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item { Text("PHOTOS", color = Color(0xFF9AA6C4), fontSize = 10.sp) }
-                items(photos) { photo -> GalleryPhotoRow(photo, onOpen) }
+                items(photos) { photo -> GalleryPhotoRow(photo, onOpen, onShare, onDelete) }
                 if (sessions.isNotEmpty()) {
                     item { Text("CAPTURE HISTORY", color = Color(0xFF9AA6C4), fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp)) }
                     items(sessions) { session ->
@@ -425,7 +468,7 @@ private fun GalleryPage(padding: PaddingValues, photos: List<Pair<String, Uri>>,
 
 
 @Composable
-private fun GalleryPhotoRow(photo: Pair<String, Uri>, onOpen: (Uri) -> Unit) {
+private fun GalleryPhotoRow(photo: Pair<String, Uri>, onOpen: (Uri) -> Unit, onShare: (Uri) -> Unit, onDelete: (Uri) -> Unit) {
     val context = LocalContext.current
     val thumbnail by produceState<Bitmap?>(initialValue = null, key1 = photo.second) {
         value = withContext(Dispatchers.IO) {
@@ -444,7 +487,8 @@ private fun GalleryPhotoRow(photo: Pair<String, Uri>, onOpen: (Uri) -> Unit) {
                 Text(photo.first, color = Color.White, fontSize = 13.sp)
                 Text("Tap to open • Pictures/AstroCam", color = Color(0xFF9AA6C4), fontSize = 10.sp)
             }
-            Icon(Icons.Default.OpenInNew, null, tint = Color(0xFF9AA6C4))
+            IconButton(onClick = { onShare(photo.second) }) { Icon(Icons.Default.Share, "Share", tint = Color(0xFF9AA6C4)) }
+            IconButton(onClick = { onDelete(photo.second) }) { Icon(Icons.Default.DeleteOutline, "Delete", tint = Color(0xFFFF8E9B)) }
         }
     }
 }
