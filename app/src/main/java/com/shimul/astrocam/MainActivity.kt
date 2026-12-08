@@ -359,7 +359,7 @@ private fun AstroCamApp() {
                             val files = mutableListOf<File>()
                             val start = System.currentTimeMillis()
                             try {
-                                val frameCount = if (rawCaptureEnabled && rawAvailable) 1 else captureFrames.coerceIn(3, 30)
+                                val frameCount = if (rawCaptureEnabled && rawAvailable) captureFrames.coerceIn(3, 10) else captureFrames.coerceIn(3, 30)
                                 if (timerSeconds > 0) {
                                     for (seconds in timerSeconds downTo 1) {
                                         status = "Self timer: $seconds"
@@ -388,7 +388,7 @@ private fun AstroCamApp() {
                                     val avg = (elapsed.toFloat() / (index + 1)).toInt().coerceAtLeast(2)
                                     val eta = avg * (frameCount - index - 1) + 8
                                     remaining = String.format(Locale.US, "%02d:%02d", eta / 60, eta % 60)
-                                    status = "Capturing frame ${index + 1} of $frameCount"
+                                    status = if (rawCaptureEnabled && rawAvailable) "Capturing RAW + JPEG frame ${index + 1} of $frameCount" else "Capturing frame ${index + 1} of $frameCount"
                                     if (index < frameCount - 1) delay(frameIntervalMs.toLong())
                                 }
                                 status = if (selectedMode == AstroMode.STAR_TRAILS) "Compositing star trails" else "Aligning stars and robust stacking"
@@ -538,7 +538,8 @@ private fun CameraPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("RAW + JPEG / DNG", color = Color.White, fontSize = 12.sp)
-                        Text(if (rawAvailable) "Single full-resolution RAW capture" else "RAW not reported by active camera", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+                        Text(if (rawAvailable) "RAW burst: up to 10 full-resolution DNG + JPEG frames" else "RAW not reported by active camera", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+                    if (rawAvailable && rawCaptureEnabled) Text("Each DNG is preserved as an original; star alignment and stacking use the paired JPEG frames. Native DNG-domain stacking is not claimed.", color = Color(0xFF8792AF), fontSize = 10.sp)
                     }
                     Switch(checked = rawCaptureEnabled, onCheckedChange = onRawCapture, enabled = rawAvailable && !busy)
                 }
