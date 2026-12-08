@@ -135,6 +135,14 @@ private fun AstroCamApp() {
     var darkTheme by remember { mutableStateOf(prefs.getBoolean("amoled", true)) }
     var saveOriginals by remember { mutableStateOf(prefs.getBoolean("originals", false)) }
     var autoEnhance by remember { mutableStateOf(prefs.getBoolean("enhance", true)) }
+    var editorSettings by remember { mutableStateOf(EditorSettings(
+        denoise = prefs.getFloat("editor_denoise", 0.25f),
+        sharpening = prefs.getFloat("editor_sharpen", 0.20f),
+        contrast = prefs.getFloat("editor_contrast", 1.05f),
+        saturation = prefs.getFloat("editor_saturation", 1.08f),
+        blackPoint = prefs.getFloat("editor_black", 0f),
+        whitePoint = prefs.getFloat("editor_white", 255f)
+    )) }
     var deviceInfo by remember { mutableStateOf("Checking camera capabilities…") }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
     var exposureIndex by remember { mutableIntStateOf(0) }
@@ -182,6 +190,11 @@ private fun AstroCamApp() {
                     darkTheme = prefs.getBoolean("amoled", true)
                     saveOriginals = prefs.getBoolean("originals", false)
                     autoEnhance = prefs.getBoolean("enhance", true)
+                    editorSettings = EditorSettings(
+                        prefs.getFloat("editor_denoise", 0.25f), prefs.getFloat("editor_sharpen", 0.20f),
+                        prefs.getFloat("editor_contrast", 1.05f), prefs.getFloat("editor_saturation", 1.08f),
+                        prefs.getFloat("editor_black", 0f), prefs.getFloat("editor_white", 255f)
+                    )
                     rawCaptureEnabled = prefs.getBoolean("raw_capture", false)
                     manualEnabled = prefs.getBoolean("manual_sensor", false)
                     manualIso = prefs.getInt("manual_iso", 800)
@@ -399,7 +412,11 @@ private fun AstroCamApp() {
                                         prefs.getLong("dark_exposure_ns", -1L) == manualExposureNs
                                 }
                                 val processed = withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance, usableDark) }
-                                val bitmap = processed.bitmap
+                                val stackedBitmap = processed.bitmap
+                                progress = 0.90f
+                                status = "Applying denoise, hot-pixel cleanup, levels and detail tuning"
+                                val bitmap = withContext(Dispatchers.Default) { AstroImageEditor.apply(stackedBitmap, editorSettings) }
+                                stackedBitmap.recycle()
                                 progress = 0.94f
                                 val uri = withContext(Dispatchers.IO) { saveBitmap(context, bitmap) }
                                 savedUri = uri
@@ -450,12 +467,20 @@ private fun AstroCamApp() {
                     padding, darkTheme, { darkTheme = it; prefs.edit().putBoolean("amoled", it).apply() },
                     saveOriginals, { saveOriginals = it; prefs.edit().putBoolean("originals", it).apply() },
                     autoEnhance, { autoEnhance = it; prefs.edit().putBoolean("enhance", it).apply() },
-                    deviceInfo, status = status, onBackup = { backupLauncher.launch("AstroCam_Full_Backup.zip") },
+                    deviceInfo, editorSettings = editorSettings,
+                    onEditorSettings = { value ->
+                        editorSettings = value
+                        prefs.edit()
+                            .putFloat("editor_denoise", value.denoise).putFloat("editor_sharpen", value.sharpening)
+                            .putFloat("editor_contrast", value.contrast).putFloat("editor_saturation", value.saturation)
+                            .putFloat("editor_black", value.blackPoint).putFloat("editor_white", value.whitePoint).apply()
+                    },
+                    status = status, onBackup = { backupLauncher.launch("AstroCam_Full_Backup.zip") },
                     onRestore = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
                     onReset = {
                         selectedMode = AstroMode.MILKY_WAY; darkTheme = true; saveOriginals = false; autoEnhance = true
                         rawCaptureEnabled = false; manualEnabled = false; manualIso = 800; manualExposureNs = 2_000_000_000L
-                        manualFocusDiopters = 0f; whiteBalance = "AUTO"
+                        manualFocusDiopters = 0f; whiteBalance = "AUTO"; editorSettings = EditorSettings()
                         prefs.edit().clear().apply(); status = "Preferences reset"
                     }
                 )
@@ -686,7 +711,8 @@ private fun GalleryPhotoRow(photo: Pair<String, Uri>, onOpen: (Uri) -> Unit, onS
 private fun SettingsPage(
     padding: PaddingValues, amoled: Boolean, onAmoled: (Boolean) -> Unit,
     originals: Boolean, onOriginals: (Boolean) -> Unit, enhance: Boolean, onEnhance: (Boolean) -> Unit,
-    capabilities: String, status: String, onBackup: () -> Unit, onRestore: () -> Unit, onReset: () -> Unit
+    capabilities: String, editorSettings: EditorSettings, onEditorSettings: (EditorSettings) -> Unit,
+    status: String, onBackup: () -> Unit, onRestore: () -> Unit, onReset: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Settings", color = Color.White, fontSize = 24.sp)
@@ -699,6 +725,16 @@ private fun SettingsPage(
         Surface(color = Color(0xFF11172A), shape = RoundedCornerShape(14.dp)) {
             Text(capabilities, Modifier.padding(14.dp), color = Color(0xFFD0D5E5), fontSize = 12.sp, lineHeight = 18.sp)
         }
+        Divider(color = Color(0xFF293149))
+        Text("IMAGE PROCESSING STUDIO", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        Text("These controls are applied to the final stacked JPEG. Original DNG/JPEG frames remain unchanged.", color = Color(0xFF8792AF), fontSize = 10.sp)
+        EditorSlider("Noise reduction", editorSettings.denoise, 0f..1f) { onEditorSettings(editorSettings.copy(denoise = it)) }
+        EditorSlider("Star/detail sharpening", editorSettings.sharpening, 0f..1f) { onEditorSettings(editorSettings.copy(sharpening = it)) }
+        EditorSlider("Contrast", editorSettings.contrast, 0.5f..1.8f) { onEditorSettings(editorSettings.copy(contrast = it)) }
+        EditorSlider("Color saturation", editorSettings.saturation, 0f..2f) { onEditorSettings(editorSettings.copy(saturation = it)) }
+        EditorSlider("Black point", editorSettings.blackPoint, 0f..64f) { onEditorSettings(editorSettings.copy(blackPoint = it)) }
+        EditorSlider("White point", editorSettings.whitePoint, 191f..255f) { onEditorSettings(editorSettings.copy(whitePoint = it)) }
+        OutlinedButton(onClick = { onEditorSettings(EditorSettings()) }, modifier = Modifier.fillMaxWidth()) { Text("Reset image controls") }
         Text("BACKUP & RESTORE", color = Color(0xFF9AA6C4), fontSize = 10.sp)
         Text(status, color = Color(0xFF65E4C5), fontSize = 11.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -707,6 +743,14 @@ private fun SettingsPage(
         }
         OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) { Text("Reset preferences") }
         Text("ZIP backup includes preferences, capture history, processed photos and saved original frames. Restore adds photos to Pictures/AstroCam.", color = Color(0xFF8792AF), fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun EditorSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text("$title  ${String.format(Locale.US, "%.2f", value)}", color = Color.White, fontSize = 12.sp)
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
     }
 }
 
