@@ -88,26 +88,7 @@ private fun AstroCamApp() {
     var resultPath by remember { mutableStateOf<String?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(hasCamera) {
-        if (hasCamera) {
-            try {
-                val provider = ProcessCameraProvider.getInstance(context).get()
-                val preview = Preview.Builder().build()
-                val capture = ImageCapture.Builder()
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                    .setJpegQuality(100)
-                    .build()
-                val previewView = PreviewView(context)
-                preview.setSurfaceProvider(previewView.surfaceProvider)
-                provider.unbindAll()
-                provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
-                imageCapture = capture
-                cameraError = null
-            } catch (e: Exception) {
-                cameraError = e.localizedMessage ?: "Camera could not start"
-            }
-        }
-    }
+
 
     MaterialTheme(colorScheme = darkColorScheme(
         primary = Color(0xFF9B8CFF),
@@ -132,7 +113,7 @@ private fun AstroCamApp() {
 
                 Box(Modifier.fillMaxWidth().weight(1f).defaultMinSize(minHeight = 230.dp)) {
                     if (hasCamera) {
-                        CameraPreview(Modifier.fillMaxSize())
+                        CameraPreview(Modifier.fillMaxSize()) { ready -> imageCapture = ready }
                     } else {
                         Box(Modifier.fillMaxSize().background(Color(0xFF10182A), RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -247,8 +228,7 @@ private fun AstroCamApp() {
 }
 
 @Composable
-private fun CameraPreview(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
+private fun CameraPreview(modifier: Modifier = Modifier, onReady: (ImageCapture) -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     AndroidView(
         modifier = modifier,
@@ -256,13 +236,19 @@ private fun CameraPreview(modifier: Modifier = Modifier) {
             PreviewView(ctx).apply {
                 scaleType = PreviewView.ScaleType.FILL_CENTER
                 implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+                val view = this
                 val providerFuture = ProcessCameraProvider.getInstance(ctx)
                 providerFuture.addListener({
                     try {
                         val provider = providerFuture.get()
-                        val preview = Preview.Builder().build().also { it.setSurfaceProvider(surfaceProvider) }
+                        val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
+                        val capture = ImageCapture.Builder()
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                            .setJpegQuality(100)
+                            .build()
                         provider.unbindAll()
-                        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                        provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+                        onReady(capture)
                     } catch (_: Exception) { }
                 }, ContextCompat.getMainExecutor(ctx))
             }
@@ -284,14 +270,14 @@ private suspend fun captureToFile(capture: ImageCapture, file: File, executor: E
     }
 
 private fun createAutomaticResult(files: List<File>, mode: AstroMode): Bitmap {
-    val decoded = files.mapNotNull { BitmapFactory.decodeFile(it.absolutePath) }
+    val options = BitmapFactory.Options().apply { inSampleSize = 2 }
+    val decoded = files.mapNotNull { BitmapFactory.decodeFile(it.absolutePath, options) }
     require(decoded.isNotEmpty()) { "No image frames were captured" }
     val base = decoded.first()
     val width = base.width
     val height = base.height
     val out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     val pixels = IntArray(width * height)
-    val sample = IntArray(decoded.size)
     val stride = 2
     var y = 0
     while (y < height) {
