@@ -760,6 +760,15 @@ private fun SettingsPage(
         EditorSlider("Color saturation", editorSettings.saturation, 0f..2f) { onEditorSettings(editorSettings.copy(saturation = it)) }
         EditorSlider("Black point", editorSettings.blackPoint, 0f..64f) { onEditorSettings(editorSettings.copy(blackPoint = it)) }
         EditorSlider("White point", editorSettings.whitePoint, 191f..255f) { onEditorSettings(editorSettings.copy(whitePoint = it)) }
+        Divider(color = Color(0xFF293149))
+        Text("TONE CURVE • RGB CHANNELS LINKED", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        EditorSlider("Shadow curve point", editorSettings.curveShadows, 0f..100f) { onEditorSettings(editorSettings.copy(curveShadows = it)) }
+        EditorSlider("Dark-tone curve point", editorSettings.curveDarks, 40f..170f) { onEditorSettings(editorSettings.copy(curveDarks = it)) }
+        EditorSlider("Highlight curve point", editorSettings.curveLights, 120f..255f) { onEditorSettings(editorSettings.copy(curveLights = it)) }
+        Text("OPTICAL & SKY TOOLS", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        EditorSlider("Radial lens correction", editorSettings.radialDistortion, -0.25f..0.25f) { onEditorSettings(editorSettings.copy(radialDistortion = it)) }
+        EditorSlider("Sky-only noise protection", editorSettings.skyProtection, 0f..1f) { onEditorSettings(editorSettings.copy(skyProtection = it)) }
+        Text("Sky mask is a conservative colour/position heuristic, not AI segmentation. Lens correction is generic radial correction; calibrated lens profiles are not yet included.", color = Color(0xFF8792AF), fontSize = 10.sp)
         OutlinedButton(onClick = { onEditorSettings(EditorSettings()) }, modifier = Modifier.fillMaxWidth()) { Text("Reset image controls") }
         Text("BACKUP & RESTORE", color = Color(0xFF9AA6C4), fontSize = 10.sp)
         Text(status, color = Color(0xFF65E4C5), fontSize = 11.sp)
