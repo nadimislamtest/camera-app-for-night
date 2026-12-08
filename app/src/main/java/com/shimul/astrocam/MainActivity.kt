@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.net.Uri
 import android.os.Build
 import android.util.Size
@@ -21,6 +22,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2CameraControl
+import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -68,6 +71,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -83,6 +87,7 @@ private enum class AstroMode(val title: String, val frames: Int, val gapMs: Long
 private enum class AppPage { CAMERA, GALLERY, SETTINGS }
 
 private data class CaptureSession(val mode: String, val timestamp: Long, val frames: Int, val alignedFrames: Int, val photoName: String)
+private data class ManualCameraRanges(val supported: Boolean, val minIso: Int, val maxIso: Int, val minExposureNs: Long, val maxExposureNs: Long, val maxFocusDiopters: Float)
 private fun sessionsToJson(items: List<CaptureSession>): String {
     val array = JSONArray()
     items.forEach { item -> array.put(JSONObject().put("mode", item.mode).put("timestamp", item.timestamp).put("frames", item.frames).put("alignedFrames", item.alignedFrames).put("photoName", item.photoName)) }
@@ -136,6 +141,14 @@ private fun AstroCamApp() {
     var timerSeconds by remember { mutableIntStateOf(prefs.getInt("timer_seconds", 0).coerceIn(0, 10)) }
     var showGrid by remember { mutableStateOf(prefs.getBoolean("show_grid", true)) }
     var frameIntervalMs by remember { mutableIntStateOf(prefs.getInt("frame_interval_ms", 500).coerceIn(250, 2000)) }
+    var rawCaptureEnabled by remember { mutableStateOf(prefs.getBoolean("raw_capture", false)) }
+    var rawAvailable by remember { mutableStateOf(false) }
+    var manualEnabled by remember { mutableStateOf(prefs.getBoolean("manual_sensor", false)) }
+    var manualIso by remember { mutableIntStateOf(prefs.getInt("manual_iso", 800)) }
+    var manualExposureNs by remember { mutableLongStateOf(prefs.getLong("manual_exposure_ns", 2_000_000_000L)) }
+    var manualFocusDiopters by remember { mutableFloatStateOf(prefs.getFloat("manual_focus_diopters", 0f)) }
+    var whiteBalance by remember { mutableStateOf(prefs.getString("white_balance", "AUTO") ?: "AUTO") }
+    var manualRanges by remember { mutableStateOf<ManualCameraRanges?>(null) }
     fun refreshGallery() {
         scope.launch(Dispatchers.IO) {
             val rows = mutableListOf<Pair<String, Uri>>()
@@ -210,6 +223,86 @@ private fun AstroCamApp() {
                     saved = savedUri != null,
                     showGrid = showGrid, onShowGrid = { showGrid = it; prefs.edit().putBoolean("show_grid", it).apply() },
                     frameIntervalMs = frameIntervalMs, onFrameInterval = { frameIntervalMs = it; prefs.edit().putInt("frame_interval_ms", it).apply() },
+                    rawCaptureEnabled = rawCaptureEnabled, rawAvailable = rawAvailable,
+                    onRawCapture = { rawCaptureEnabled = it; prefs.edit().putBoolean("raw_capture", it).apply() },
+                    manualEnabled = manualEnabled, manualIso = manualIso, manualExposureNs = manualExposureNs,
+                    manualRanges = manualRanges,
+                    onManualEnabled = { enabled ->
+                        manualEnabled = enabled
+                        prefs.edit().putBoolean("manual_sensor", enabled).apply()
+                        val cam = camera
+                        val ranges = manualRanges
+                        if (cam != null && enabled && ranges?.supported == true) {
+                            val options = CaptureRequestOptions.Builder()
+                                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                                .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, manualIso.coerceIn(ranges.minIso, ranges.maxIso))
+                                .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, manualExposureNs.coerceIn(ranges.minExposureNs, ranges.maxExposureNs))
+                                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, awbModeFor(whiteBalance))
+                                .apply {
+                                    if (ranges.maxFocusDiopters > 0f) {
+                                        setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                                        setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, manualFocusDiopters.coerceIn(0f, ranges.maxFocusDiopters))
+                                    }
+                                }
+                                .build()
+                            Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(options)
+                        } else if (cam != null) {
+                            Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions()
+                        }
+                    },
+                    onManualIso = { manualIso = it; prefs.edit().putInt("manual_iso", it).apply() },
+                    onManualExposure = { manualExposureNs = it; prefs.edit().putLong("manual_exposure_ns", it).apply() },
+                    manualFocusDiopters = manualFocusDiopters,
+                    onManualFocus = { manualFocusDiopters = it; prefs.edit().putFloat("manual_focus_diopters", it).apply() },
+                    whiteBalance = whiteBalance,
+                    onWhiteBalance = { whiteBalance = it; prefs.edit().putString("white_balance", it).apply() },
+                    onCaptureDarkFrame = {
+                        val cap = imageCapture
+                        if (!manualEnabled || cap == null) {
+                            status = "Enable and apply Manual ISO/shutter first"
+                        } else {
+                            busy = true
+                            scope.launch {
+                                try {
+                                    status = "Cover the lens completely, capturing dark frame…"
+                                    delay(1200)
+                                    val dark = File(context.filesDir, "astro_dark_frame.jpg")
+                                    captureToFile(cap, dark, executor)
+                                    prefs.edit().putInt("dark_iso", manualIso).putLong("dark_exposure_ns", manualExposureNs).apply()
+                                    status = "Dark frame saved for ISO $manualIso • ${formatExposure(manualExposureNs)}"
+                                } catch (e: Exception) {
+                                    status = "Dark frame failed: ${e.localizedMessage}"
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        }
+                    },
+                    onApplyManual = {
+                        val cam = camera
+                        val ranges = manualRanges
+                        if (cam != null && ranges?.supported == true && manualEnabled) {
+                            val iso = manualIso.coerceIn(ranges.minIso, ranges.maxIso)
+                            val exposure = manualExposureNs.coerceIn(ranges.minExposureNs, ranges.maxExposureNs)
+                            val options = CaptureRequestOptions.Builder()
+                                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                                .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso)
+                                .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, exposure)
+                                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, awbModeFor(whiteBalance))
+                                .apply {
+                                    if (ranges.maxFocusDiopters > 0f) {
+                                        setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                                        setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, manualFocusDiopters.coerceIn(0f, ranges.maxFocusDiopters))
+                                    }
+                                }
+                                .build()
+                            Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(options)
+                            status = "Manual ISO ${iso} • ${formatExposure(exposure)} applied"
+                        } else if (cam != null) {
+                            Camera2CameraControl.from(cam.cameraControl).clearCaptureRequestOptions()
+                            status = "Automatic exposure restored"
+                        }
+                    },
                     cameraError = cameraError,
                     zoomRatio = zoomRatio, maxZoom = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 1f,
                     onZoom = { value -> zoomRatio = value; camera?.cameraControl?.setZoomRatio(value) },
@@ -221,8 +314,32 @@ private fun AstroCamApp() {
                     onTorch = { torchEnabled = it; camera?.cameraControl?.enableTorch(it) },
                     captureFrames = captureFrames, onCaptureFrames = { captureFrames = it; prefs.edit().putInt("capture_frames", it).apply() },
                     timerSeconds = timerSeconds, onTimer = { timerSeconds = it; prefs.edit().putInt("timer_seconds", it).apply() },
-                    previewReady = { c, cam ->
-                        imageCapture = c; camera = cam
+                    previewReady = { c, cam, supportsRaw ->
+                        imageCapture = c; camera = cam; rawAvailable = supportsRaw
+                        manualRanges = readManualCameraRanges(context, cam)
+                        manualRanges?.let { ranges ->
+                            manualIso = manualIso.coerceIn(ranges.minIso, ranges.maxIso)
+                            manualExposureNs = manualExposureNs.coerceIn(ranges.minExposureNs, ranges.maxExposureNs)
+                            if (manualEnabled && ranges.supported) {
+                                val options = CaptureRequestOptions.Builder()
+                                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                                    .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, manualIso)
+                                    .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, manualExposureNs)
+                                    .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, awbModeFor(whiteBalance))
+                                    .apply {
+                                        if (ranges.maxFocusDiopters > 0f) {
+                                            setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                                            setCaptureRequestOption(CaptureRequest.LENS_FOCUS_DISTANCE, manualFocusDiopters.coerceIn(0f, ranges.maxFocusDiopters))
+                                        }
+                                    }
+                                    .build()
+                                Camera2CameraControl.from(cam.cameraControl).setCaptureRequestOptions(options)
+                            }
+                        }
+                        if (!supportsRaw && rawCaptureEnabled) {
+                            rawCaptureEnabled = false
+                            prefs.edit().putBoolean("raw_capture", false).apply()
+                        }
                         zoomRatio = 1f; exposureIndex = cam.cameraInfo.exposureState.exposureCompensationIndex
                         torchEnabled = false
                     },
@@ -234,7 +351,7 @@ private fun AstroCamApp() {
                             val files = mutableListOf<File>()
                             val start = System.currentTimeMillis()
                             try {
-                                val frameCount = captureFrames.coerceIn(3, 30)
+                                val frameCount = if (rawCaptureEnabled && rawAvailable) 1 else captureFrames.coerceIn(3, 30)
                                 if (timerSeconds > 0) {
                                     for (seconds in timerSeconds downTo 1) {
                                         status = "Self timer: $seconds"
@@ -247,8 +364,16 @@ private fun AstroCamApp() {
                                 val desiredComp = exposureIndex.coerceIn(expRange?.lower ?: 0, expRange?.upper ?: 0)
                                 if (expRange != null) camera?.cameraControl?.setExposureCompensationIndex(desiredComp)
                                 repeat(frameCount) { index ->
-                                    val file = File(context.cacheDir, "astro_${System.currentTimeMillis()}_${index}.jpg")
-                                    captureToFile(capture, file, executor)
+                                    val stamp = System.currentTimeMillis()
+                                    val file = File(context.cacheDir, "astro_${stamp}_${index}.jpg")
+                                    if (rawCaptureEnabled && rawAvailable) {
+                                        val rawFile = File(context.cacheDir, "astro_${stamp}_${index}.dng")
+                                        captureToRawJpegFiles(capture, rawFile, file, executor)
+                                        withContext(Dispatchers.IO) { copyRawDng(context, rawFile, "AstroCam_RAW_${stamp}.dng") }
+                                        rawFile.delete()
+                                    } else {
+                                        captureToFile(capture, file, executor)
+                                    }
                                     files.add(file)
                                     progress = (index + 1).toFloat() / (frameCount + 1)
                                     val elapsed = ((System.currentTimeMillis() - start) / 1000).toInt()
@@ -259,7 +384,13 @@ private fun AstroCamApp() {
                                     if (index < frameCount - 1) delay(frameIntervalMs.toLong())
                                 }
                                 status = if (selectedMode == AstroMode.STAR_TRAILS) "Compositing star trails" else "Aligning stars and robust stacking"
-                                val processed = withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance) }
+                                val darkFile = File(context.filesDir, "astro_dark_frame.jpg")
+                                val usableDark = darkFile.takeIf {
+                                    manualEnabled && it.exists() &&
+                                        prefs.getInt("dark_iso", -1) == manualIso &&
+                                        prefs.getLong("dark_exposure_ns", -1L) == manualExposureNs
+                                }
+                                val processed = withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance, usableDark) }
                                 val bitmap = processed.bitmap
                                 progress = 0.94f
                                 val uri = withContext(Dispatchers.IO) { saveBitmap(context, bitmap) }
@@ -330,12 +461,18 @@ private fun CameraPage(
     status: String, remaining: String, saved: Boolean, cameraError: String?,
     showGrid: Boolean, onShowGrid: (Boolean) -> Unit,
     frameIntervalMs: Int, onFrameInterval: (Int) -> Unit,
+    rawCaptureEnabled: Boolean, rawAvailable: Boolean, onRawCapture: (Boolean) -> Unit,
+    manualEnabled: Boolean, manualIso: Int, manualExposureNs: Long, manualRanges: ManualCameraRanges?,
+    manualFocusDiopters: Float, whiteBalance: String,
+    onManualEnabled: (Boolean) -> Unit, onManualIso: (Int) -> Unit, onManualExposure: (Long) -> Unit,
+    onManualFocus: (Float) -> Unit, onWhiteBalance: (String) -> Unit,
+    onApplyManual: () -> Unit, onCaptureDarkFrame: () -> Unit,
     zoomRatio: Float, maxZoom: Float, onZoom: (Float) -> Unit,
     exposureIndex: Int, minExposure: Int, maxExposure: Int, onExposure: (Int) -> Unit,
     torchEnabled: Boolean, onTorch: (Boolean) -> Unit,
     captureFrames: Int, onCaptureFrames: (Int) -> Unit,
     timerSeconds: Int, onTimer: (Int) -> Unit,
-    previewReady: (ImageCapture, Camera) -> Unit, onCapture: () -> Unit
+    previewReady: (ImageCapture, Camera, Boolean) -> Unit, onCapture: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -347,7 +484,9 @@ private fun CameraPage(
         }
         Box(Modifier.fillMaxWidth().weight(1f).defaultMinSize(minHeight = 220.dp)) {
             if (hasCamera) {
-                CameraPreview(Modifier.fillMaxSize(), previewReady)
+                key(rawCaptureEnabled) {
+                    CameraPreview(Modifier.fillMaxSize(), rawCaptureEnabled, previewReady)
+                }
                 if (showGrid) Canvas(Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
@@ -386,6 +525,45 @@ private fun CameraPage(
                 Slider(value = zoomRatio.coerceIn(1f, maxZoom.coerceAtLeast(1f)), onValueChange = onZoom, valueRange = 1f..maxZoom.coerceAtLeast(1.01f), enabled = maxZoom > 1.01f)
                 Text("Exposure compensation  $exposureIndex EV steps", color = Color.White, fontSize = 12.sp)
                 Slider(value = exposureIndex.toFloat().coerceIn(minExposure.toFloat(), maxExposure.toFloat()), onValueChange = { onExposure(it.toInt()) }, valueRange = minExposure.toFloat()..maxExposure.coerceAtLeast(minExposure + 1).toFloat(), enabled = maxExposure > minExposure)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("RAW + JPEG / DNG", color = Color.White, fontSize = 12.sp)
+                        Text(if (rawAvailable) "Single full-resolution RAW capture" else "RAW not reported by active camera", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+                    }
+                    Switch(checked = rawCaptureEnabled, onCheckedChange = onRawCapture, enabled = rawAvailable && !busy)
+                }
+                if (manualRanges?.supported == true) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Manual ISO + shutter", color = Color.White, fontSize = 12.sp)
+                            Text(if (manualEnabled) "Manual sensor active" else "Automatic exposure", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+                        }
+                        Switch(checked = manualEnabled, onCheckedChange = onManualEnabled, enabled = !busy)
+                    }
+                    if (manualEnabled) {
+                        Text("ISO  $manualIso  (${manualRanges.minIso}–${manualRanges.maxIso})", color = Color.White, fontSize = 12.sp)
+                        Slider(value = manualIso.toFloat(), onValueChange = { onManualIso(it.toInt().coerceIn(manualRanges.minIso, manualRanges.maxIso)) }, valueRange = manualRanges.minIso.toFloat()..manualRanges.maxIso.toFloat())
+                        Text("Shutter  ${formatExposure(manualExposureNs)}", color = Color.White, fontSize = 12.sp)
+                        Slider(value = exposureToProgress(manualExposureNs, manualRanges.minExposureNs, manualRanges.maxExposureNs), onValueChange = { onManualExposure(progressToExposure(it, manualRanges.minExposureNs, manualRanges.maxExposureNs)) }, valueRange = 0f..100f)
+                        if (manualRanges.maxFocusDiopters > 0f) {
+                            Text("Manual focus  ${String.format(Locale.US, "%.2f", manualFocusDiopters)} D  (0 = infinity)", color = Color.White, fontSize = 12.sp)
+                            Slider(value = manualFocusDiopters.coerceIn(0f, manualRanges.maxFocusDiopters), onValueChange = onManualFocus, valueRange = 0f..manualRanges.maxFocusDiopters)
+                        }
+                        Text("White balance", color = Color.White, fontSize = 12.sp)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            listOf("AUTO", "DAYLIGHT", "CLOUDY", "INCANDESCENT", "FLUORESCENT").forEach { wb ->
+                                FilterChip(selected = whiteBalance == wb, onClick = { onWhiteBalance(wb) }, label = { Text(wb.lowercase().replaceFirstChar { it.uppercase() }, fontSize = 10.sp) })
+                            }
+                        }
+                        OutlinedButton(onClick = onApplyManual, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Apply manual camera settings") }
+                        OutlinedButton(onClick = onCaptureDarkFrame, enabled = !busy && !rawCaptureEnabled, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.DarkMode, null); Spacer(Modifier.width(6.dp)); Text("Capture dark frame (cover lens)")
+                        }
+                        Text("Dark frame subtraction is used only when ISO and shutter exactly match the saved calibration.", color = Color(0xFF8792AF), fontSize = 10.sp)
+                    }
+                } else {
+                    Text("Manual ISO/shutter is not advertised by this active camera.", color = Color(0xFF8792AF), fontSize = 10.sp)
+                }
                 Text("Frame interval: " + String.format(Locale.US, "%.2f sec", frameIntervalMs / 1000f), color = Color.White, fontSize = 12.sp)
                 Slider(value = frameIntervalMs.toFloat(), onValueChange = { onFrameInterval(it.toInt().coerceIn(250, 2000)) }, valueRange = 250f..2000f, steps = 6)
                 Text("Frames per stack: $captureFrames", color = Color.White, fontSize = 12.sp)
@@ -530,7 +708,7 @@ private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onC
 }
 
 @Composable
-private fun CameraPreview(modifier: Modifier = Modifier, onReady: (ImageCapture, Camera) -> Unit) {
+private fun CameraPreview(modifier: Modifier = Modifier, rawCaptureEnabled: Boolean, onReady: (ImageCapture, Camera, Boolean) -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     AndroidView(modifier = modifier, factory = { ctx ->
         PreviewView(ctx).apply {
@@ -542,7 +720,11 @@ private fun CameraPreview(modifier: Modifier = Modifier, onReady: (ImageCapture,
                 runCatching {
                     val provider = future.get()
                     val preview = Preview.Builder().build().also { it.setSurfaceProvider(view.surfaceProvider) }
-                    val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setJpegQuality(100).build()
+                    val backInfo = CameraSelector.DEFAULT_BACK_CAMERA.filter(provider.availableCameraInfos).firstOrNull()
+                    val supportedFormats = backInfo?.let { ImageCapture.getImageCaptureCapabilities(it).supportedOutputFormats }.orEmpty()
+                    val supportsRaw = ImageCapture.OUTPUT_FORMAT_RAW_JPEG in supportedFormats
+                    val outputFormat = if (rawCaptureEnabled && supportsRaw) ImageCapture.OUTPUT_FORMAT_RAW_JPEG else ImageCapture.OUTPUT_FORMAT_JPEG
+                    val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setJpegQuality(100).setOutputFormat(outputFormat).build()
                     provider.unbindAll()
                     val cam = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
                     view.setOnTouchListener { _, event ->
@@ -555,12 +737,27 @@ private fun CameraPreview(modifier: Modifier = Modifier, onReady: (ImageCapture,
                         }
                         true
                     }
-                    onReady(capture, cam)
+                    onReady(capture, cam, supportsRaw)
                 }
             }, ContextCompat.getMainExecutor(ctx))
         }
     })
 }
+
+private suspend fun captureToRawJpegFiles(capture: ImageCapture, rawFile: File, jpegFile: File, executor: Executor) =
+    suspendCancellableCoroutine<Unit> { cont ->
+        val rawOptions = ImageCapture.OutputFileOptions.Builder(rawFile).build()
+        val jpegOptions = ImageCapture.OutputFileOptions.Builder(jpegFile).build()
+        val successes = AtomicInteger(0)
+        capture.takePicture(rawOptions, jpegOptions, executor, object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                if (successes.incrementAndGet() == 2 && cont.isActive) cont.resume(Unit)
+            }
+            override fun onError(exception: ImageCaptureException) {
+                if (cont.isActive) cont.resumeWithException(exception)
+            }
+        })
+    }
 
 private suspend fun captureToFile(capture: ImageCapture, file: File, executor: Executor) =
     suspendCancellableCoroutine<Unit> { cont ->
@@ -584,6 +781,17 @@ private fun saveBitmap(context: Context, bitmap: Bitmap): Uri {
     return uri
 }
 
+private fun copyRawDng(context: Context, file: File, name: String) {
+    val values = ContentValues().apply {
+        put(MediaStore.Images.Media.DISPLAY_NAME, name)
+        put(MediaStore.Images.Media.MIME_TYPE, "image/x-adobe-dng")
+        if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AstroCam")
+    }
+    val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Could not create DNG file")
+    context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+        ?: error("Could not open DNG output")
+}
+
 private fun copyOriginal(context: Context, file: File, name: String) {
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, name)
@@ -592,6 +800,45 @@ private fun copyOriginal(context: Context, file: File, name: String) {
     }
     val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
     context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+}
+
+private fun readManualCameraRanges(context: Context, camera: Camera): ManualCameraRanges? = runCatching {
+    val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    val id = Camera2CameraInfo.from(camera.cameraInfo).cameraId
+    val c = manager.getCameraCharacteristics(id)
+    val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
+    val iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+    val exposure = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+    ManualCameraRanges(
+        CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps && iso != null && exposure != null,
+        iso?.lower ?: 100, iso?.upper ?: 3200,
+        exposure?.lower ?: 1_000_000L, exposure?.upper ?: 30_000_000_000L,
+        c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f
+    )
+}.getOrNull()
+
+private fun awbModeFor(value: String): Int = when (value) {
+    "DAYLIGHT" -> CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+    "CLOUDY" -> CaptureRequest.CONTROL_AWB_MODE_CLOUDY_DAYLIGHT
+    "INCANDESCENT" -> CaptureRequest.CONTROL_AWB_MODE_INCANDESCENT
+    "FLUORESCENT" -> CaptureRequest.CONTROL_AWB_MODE_FLUORESCENT
+    else -> CaptureRequest.CONTROL_AWB_MODE_AUTO
+}
+
+private fun formatExposure(ns: Long): String {
+    val seconds = ns / 1_000_000_000.0
+    return if (seconds >= 1.0) String.format(Locale.US, "%.2f s", seconds)
+    else "1/${(1.0 / seconds).toInt().coerceAtLeast(1)} s"
+}
+private fun exposureToProgress(value: Long, min: Long, max: Long): Float {
+    val lo = kotlin.math.ln(min.coerceAtLeast(1L).toDouble())
+    val hi = kotlin.math.ln(max.coerceAtLeast(min + 1).toDouble())
+    return (((kotlin.math.ln(value.coerceIn(min, max).toDouble()) - lo) / (hi - lo)) * 100.0).toFloat().coerceIn(0f, 100f)
+}
+private fun progressToExposure(progress: Float, min: Long, max: Long): Long {
+    val lo = kotlin.math.ln(min.coerceAtLeast(1L).toDouble())
+    val hi = kotlin.math.ln(max.coerceAtLeast(min + 1).toDouble())
+    return kotlin.math.exp(lo + (hi - lo) * (progress / 100f)).toLong().coerceIn(min, max)
 }
 
 private fun readCameraCapabilities(context: Context): String {

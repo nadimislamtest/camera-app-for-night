@@ -4,6 +4,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.File
 import kotlin.math.sqrt
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.PI
+import kotlin.math.roundToInt
 
 /**
  * Memory-bounded JPEG frame registration and robust temporal blend.
@@ -11,8 +15,9 @@ import kotlin.math.sqrt
  */
 internal object AstroProcessor {
     data class Result(val bitmap: Bitmap, val alignedFrames: Int, val shifts: List<Pair<Int, Int>>)
+    private data class Alignment(val dx: Int, val dy: Int, val rotationDegrees: Float)
 
-    fun process(files: List<File>, mode: String, enhance: Boolean): Result {
+    fun process(files: List<File>, mode: String, enhance: Boolean, darkFrame: File? = null): Result {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(files.first().absolutePath, bounds)
         val sourcePixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
@@ -37,20 +42,38 @@ internal object AstroProcessor {
             bitmap.recycle()
         }
         require(pixels.isNotEmpty()) { "No readable frames were captured" }
+        val darkPixels = darkFrame?.takeIf { it.exists() }?.let { file ->
+            val dark = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            })
+            if (dark != null && dark.width == width && dark.height == height) {
+                IntArray(width * height).also { dark.getPixels(it, 0, width, 0, 0, width, height) }.also { dark.recycle() }
+            } else {
+                dark?.recycle()
+                null
+            }
+        }
         val trails = mode == "STAR_TRAILS"
-        val alignScale = 4
+        val alignScale = 8
         val alignWidth = (width + alignScale - 1) / alignScale
         val alignHeight = (height + alignScale - 1) / alignScale
         val refHigh = if (trails) null else highPass(sampleForAlignment(pixels.first(), width, height, alignScale), alignWidth, alignHeight)
-        val shifts = mutableListOf(0 to 0)
+        val transforms = mutableListOf(Alignment(0, 0, 0f))
         for (i in 1 until pixels.size) {
-            if (trails) shifts += 0 to 0
+            if (trails) transforms += Alignment(0, 0, 0f)
             else {
                 val small = sampleForAlignment(pixels[i], width, height, alignScale)
-                val shift = estimateShift(refHigh!!, highPass(small, alignWidth, alignHeight), alignWidth, alignHeight)
-                shifts += (shift.first * alignScale) to (shift.second * alignScale)
+                val t = estimateAlignment(refHigh!!, highPass(small, alignWidth, alignHeight), alignWidth, alignHeight)
+                transforms += Alignment(t.dx * alignScale, t.dy * alignScale, t.rotationDegrees)
             }
         }
+        val transformParams = transforms.map { t ->
+            val radians = t.rotationDegrees * (PI.toFloat() / 180f)
+            floatArrayOf(cos(radians), sin(radians), t.dx.toFloat(), t.dy.toFloat())
+        }
+        val centerX = (width - 1) / 2f
+        val centerY = (height - 1) / 2f
         val output = IntArray(width * height)
         val red = IntArray(pixels.size)
         val green = IntArray(pixels.size)
@@ -62,19 +85,20 @@ internal object AstroProcessor {
                 var brightestLuma = -1f
                 var count = 0
                 for (frame in pixels.indices) {
-                    val (dx, dy) = shifts[frame]
-                    val sx = x + dx
-                    val sy = y + dy
+                    val t = transformParams[frame]
+                    val sx = (t[0] * (x - centerX) - t[1] * (y - centerY) + centerX + t[2]).roundToInt()
+                    val sy = (t[1] * (x - centerX) + t[0] * (y - centerY) + centerY + t[3]).roundToInt()
                     if (sx !in 0 until width || sy !in 0 until height) continue
                     val p = pixels[frame][sy * width + sx]
-                    val r = (p ushr 16) and 255
-                    val g = (p ushr 8) and 255
-                    val b = p and 255
+                    val dark = darkPixels?.get(sy * width + sx) ?: 0
+                    val r = (((p ushr 16) and 255) - ((dark ushr 16) and 255)).coerceAtLeast(0)
+                    val g = (((p ushr 8) and 255) - ((dark ushr 8) and 255)).coerceAtLeast(0)
+                    val b = ((p and 255) - (dark and 255)).coerceAtLeast(0)
                     if (trails) {
                         val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
                         if (luma > brightestLuma) {
                             brightestLuma = luma
-                            brightestColor = p
+                            brightestColor = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
                         }
                     } else {
                         red[count] = r
@@ -105,17 +129,35 @@ internal object AstroProcessor {
         }
         val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         result.setPixels(output, 0, width, 0, 0, width, height)
-        return Result(result, if (trails) 0 else shifts.size, shifts)
+        val shifts = transforms.map { it.dx to it.dy }
+        return Result(result, if (trails) 0 else transforms.size, shifts)
     }
 
     private fun trimmedMean(values: IntArray, count: Int): Int {
         if (count <= 0) return 0
-        values.sort(0, count)
-        val start = if (count >= 5) 1 else 0
-        val end = if (count >= 5) count - 1 else count
-        var sum = 0
-        for (i in start until end) sum += values[i]
-        return (sum.toFloat() / (end - start).coerceAtLeast(1)).toInt()
+        if (count < 5) {
+            var sum = 0
+            for (i in 0 until count) sum += values[i]
+            return (sum.toFloat() / count).toInt()
+        }
+        var mean = 0.0
+        for (i in 0 until count) mean += values[i]
+        mean /= count
+        var variance = 0.0
+        for (i in 0 until count) {
+            val delta = values[i] - mean
+            variance += delta * delta
+        }
+        val limit = 2.5 * sqrt(variance / count)
+        var sum = 0.0
+        var accepted = 0
+        for (i in 0 until count) {
+            if (kotlin.math.abs(values[i] - mean) <= limit) {
+                sum += values[i]
+                accepted++
+            }
+        }
+        return if (accepted > 0) (sum / accepted).toInt() else mean.toInt()
     }
 
     private fun sampleForAlignment(pixels: IntArray, width: Int, height: Int, scale: Int): IntArray {
@@ -142,28 +184,45 @@ internal object AstroProcessor {
         return result
     }
 
-    /** Finds a small translation by correlating high-frequency star/edge structure. */
-    private fun estimateShift(reference: FloatArray, source: FloatArray, width: Int, height: Int): Pair<Int, Int> {
-        var bestX = 0; var bestY = 0; var best = Double.NEGATIVE_INFINITY
-        val radius = 5
-        for (dy in -radius..radius) for (dx in -radius..radius) {
-            var dot = 0.0; var aa = 0.0; var bb = 0.0
-            var y = 8
-            while (y < height - 8) {
-                var x = 8
-                while (x < width - 8) {
-                    val a = reference[y * width + x]
-                    val b = source[(y + dy) * width + x + dx]
-                    dot += a * b
-                    aa += a * a
-                    bb += b * b
-                    x += 3
+    /** Estimates translation and small field rotation from high-frequency star structure. */
+    private fun estimateAlignment(reference: FloatArray, source: FloatArray, width: Int, height: Int): Alignment {
+        var best = Alignment(0, 0, 0f)
+        var bestScore = Double.NEGATIVE_INFINITY
+        val radius = 4
+        val cx = (width - 1) / 2f
+        val cy = (height - 1) / 2f
+        for (angle in -2..2) {
+            val radians = angle * (PI.toFloat() / 180f)
+            val c = cos(radians)
+            val sn = sin(radians)
+            for (dy in -radius..radius) for (dx in -radius..radius) {
+                var dot = 0.0
+                var aa = 0.0
+                var bb = 0.0
+                var y = 8
+                while (y < height - 8) {
+                    var x = 8
+                    while (x < width - 8) {
+                        val sx = (c * (x - cx) - sn * (y - cy) + cx + dx).roundToInt()
+                        val sy = (sn * (x - cx) + c * (y - cy) + cy + dy).roundToInt()
+                        if (sx in 1 until width - 1 && sy in 1 until height - 1) {
+                            val a = reference[y * width + x]
+                            val b = source[sy * width + sx]
+                            dot += a * b
+                            aa += a * a
+                            bb += b * b
+                        }
+                        x += 5
+                    }
+                    y += 5
                 }
-                y += 3
+                val score = if (aa > 0 && bb > 0) dot / sqrt(aa * bb) else Double.NEGATIVE_INFINITY
+                if (score > bestScore) {
+                    bestScore = score
+                    best = Alignment(dx, dy, angle.toFloat())
+                }
             }
-            val score = if (aa > 0 && bb > 0) dot / sqrt(aa * bb) else Double.NEGATIVE_INFINITY
-            if (score > best) { best = score; bestX = dx; bestY = dy }
         }
-        return bestX to bestY
+        return best
     }
 }

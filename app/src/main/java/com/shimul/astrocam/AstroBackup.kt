@@ -17,15 +17,29 @@ internal object AstroBackup {
         ZipOutputStream(output.buffered()).use { zip ->
             val settings = JSONObject()
                 .put("format", "AstroCamBackup")
-                .put("version", 2)
+                 .put("version", 3)
                 .put("mode", prefs.getString("mode", "MILKY_WAY"))
                 .put("amoled", prefs.getBoolean("amoled", true))
                 .put("originals", prefs.getBoolean("originals", false))
                 .put("enhance", prefs.getBoolean("enhance", true))
                 .put("sessions", prefs.getString("sessions", "[]"))
+                .put("raw_capture", prefs.getBoolean("raw_capture", false))
+                .put("manual_sensor", prefs.getBoolean("manual_sensor", false))
+                .put("manual_iso", prefs.getInt("manual_iso", 800))
+                .put("manual_exposure_ns", prefs.getLong("manual_exposure_ns", 2_000_000_000L))
+                .put("manual_focus_diopters", prefs.getFloat("manual_focus_diopters", 0f).toDouble())
+                .put("white_balance", prefs.getString("white_balance", "AUTO"))
+                .put("dark_iso", prefs.getInt("dark_iso", -1))
+                .put("dark_exposure_ns", prefs.getLong("dark_exposure_ns", -1L))
             zip.putNextEntry(ZipEntry("settings.json"))
             zip.write(settings.toString(2).toByteArray(Charsets.UTF_8))
             zip.closeEntry()
+            val darkFrame = java.io.File(context.filesDir, "astro_dark_frame.jpg")
+            if (darkFrame.exists()) {
+                zip.putNextEntry(ZipEntry("calibration/dark_frame.jpg"))
+                darkFrame.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
 
             val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             val projection = if (Build.VERSION.SDK_INT >= 29) arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH) else arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
@@ -76,7 +90,18 @@ internal object AstroBackup {
                             .putBoolean("originals", json.optBoolean("originals", false))
                             .putBoolean("enhance", json.optBoolean("enhance", true))
                             .putString("sessions", json.optString("sessions", "[]"))
+                            .putBoolean("raw_capture", json.optBoolean("raw_capture", false))
+                            .putBoolean("manual_sensor", json.optBoolean("manual_sensor", false))
+                            .putInt("manual_iso", json.optInt("manual_iso", 800))
+                            .putLong("manual_exposure_ns", json.optLong("manual_exposure_ns", 2_000_000_000L))
+                            .putFloat("manual_focus_diopters", json.optDouble("manual_focus_diopters", 0.0).toFloat())
+                            .putString("white_balance", json.optString("white_balance", "AUTO"))
+                            .putInt("dark_iso", json.optInt("dark_iso", -1))
+                            .putLong("dark_exposure_ns", json.optLong("dark_exposure_ns", -1L))
                             .apply()
+                    }
+                    entry.name == "calibration/dark_frame.jpg" -> {
+                        java.io.File(context.filesDir, "astro_dark_frame.jpg").outputStream().use { zip.copyTo(it) }
                     }
                     entry.name.startsWith("photos/") || entry.name.startsWith("originals/") -> {
                         val name = entry.name.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }
@@ -84,7 +109,7 @@ internal object AstroBackup {
                             val original = entry.name.startsWith("originals/")
                             val values = ContentValues().apply {
                                 put(MediaStore.Images.Media.DISPLAY_NAME, "Restored_$name")
-                                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                put(MediaStore.Images.Media.MIME_TYPE, if (name.endsWith(".dng", true)) "image/x-adobe-dng" else "image/jpeg")
                                 if (Build.VERSION.SDK_INT >= 29) {
                                     put(MediaStore.Images.Media.RELATIVE_PATH, if (original) "Pictures/AstroCam/Originals" else "Pictures/AstroCam")
                                     put(MediaStore.Images.Media.IS_PENDING, 1)
