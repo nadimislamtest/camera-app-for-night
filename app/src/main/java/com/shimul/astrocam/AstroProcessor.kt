@@ -21,11 +21,11 @@ internal object AstroProcessor {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(files.first().absolutePath, bounds)
         val sourcePixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
-        // Preserve useful detail on standard 12 MP JPEGs; bound 200 MP modes to avoid OOM.
-        val sampleSize = when {
-            sourcePixels > 50_000_000L -> 8
-            files.size > 16 -> 4
-            else -> 2
+        // Bound aggregate decoded frame memory, not only the size of one camera frame.
+        // A 24-million-pixel working-set target keeps 30-frame 200 MP sessions practical on phones.
+        var sampleSize = 1
+        while (sourcePixels / (sampleSize.toLong() * sampleSize) * files.size > 24_000_000L && sampleSize < 32) {
+            sampleSize *= 2
         }
         var width = 0
         var height = 0
