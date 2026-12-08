@@ -5,21 +5,26 @@ Native Android night-sky camera prototype for HONOR 400 and compatible Android d
 ## Build
 GitHub Actions builds a debug APK on pushes to the default branch. Open **Actions → AstroCam Android APK → Artifacts** to download the generated APK.
 
-## Implemented
+## Current features
 - Kotlin, Jetpack Compose and CameraX rear-camera preview/capture.
 - Five automatic capture presets: Milky Way, Star Field, Star Trails, Nightscape, Moon & Planet.
 - Timed multi-frame JPEG capture with progress and estimated remaining time.
-- On-device multi-frame pixel blend, basic output enhancement and JPEG export to Pictures/AstroCam.
-- Optional preservation of original captured JPEG frames.
-- Gallery view for images saved by AstroCam.
+- On-device frame registration using small translational shifts, followed by a trimmed temporal mean to reduce isolated frame noise.
+- Star Trails mode preserves the unaligned frames and combines bright pixels to retain trails.
+- Basic color/brightness enhancement and JPEG export to Pictures/AstroCam.
+- Adaptive image downsampling to limit memory use on high-resolution camera modes.
+- Gallery thumbnails, tap-to-open image viewing and capture-session history.
+- Optional preservation of original JPEG frames.
 - Camera2 capability report (manual sensor / RAW support, reported exposure and ISO ranges).
-- Persistent preferences and JSON export/restore for app settings.
+- ZIP backup/restore containing app preferences, capture history, processed photos and saved original JPEG frames.
 - Offline operation; no AI service, account or network permission is required.
 
-## Important processing limitations
-This version does **not** yet perform star detection and geometric frame registration, true long-exposure RAW/DNG acquisition, dark-frame calibration, sigma-clipping rejection, sky/foreground masking, or calibrated astronomical color/noise processing. The current Star Trails preset uses a simple brightest-pixel composite; it is not a precision star-trail renderer. CameraX JPEG capture uses the exposure behavior exposed by the device and does not guarantee long shutter times.
+## Important limitations
+This is still a computational night-camera prototype, not a replacement for a dedicated astronomy camera or telescope. Frame registration currently estimates **translation only**; it does not correct rotation, lens distortion, field rotation or perspective. The stack is a trimmed mean, not a full calibrated sigma-clipping pipeline. Star Trails is a simple brightest-pixel composite and does not yet subtract dark frames or model the sky background.
 
-The camera capability screen reports what Android exposes for the selected rear camera, but only a physical HONOR 400 test can confirm which controls its firmware actually makes available to third-party apps. Image quality depends on the phone camera, tripod stability, sky darkness, weather and light pollution. This app cannot create telescope-grade detail of distant galaxies.
+The app currently captures JPEG through CameraX. The camera capability screen reports whether Android advertises RAW and manual-sensor support, but RAW/DNG capture and full per-frame manual shutter/ISO control are not yet implemented. CameraX JPEG capture uses exposure behavior exposed by the device and does not guarantee long shutter times. Output is downsampled for thermal and memory safety; standard-resolution JPEG input is processed at roughly one-quarter linear resolution, while very high-resolution input is downsampled more aggressively.
+
+Only a physical HONOR 400 test can confirm which controls its firmware exposes to third-party apps. Image quality depends on the phone camera, tripod stability, sky darkness, weather and light pollution. The app cannot create telescope-grade detail of distant galaxies.
 
 ## Backup
-Settings export/restore currently covers preferences only. Photos and original frames remain in the device's Pictures/AstroCam folder and are not included in the JSON settings backup.
+ZIP export includes preferences, the app's capture history, processed AstroCam photos and saved original frames. Restore imports these into the device's Pictures/AstroCam folder. It does not back up unrelated device photos.
