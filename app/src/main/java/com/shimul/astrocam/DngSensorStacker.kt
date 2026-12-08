@@ -29,7 +29,7 @@ internal object DngSensorStacker {
             var sum=0L; for(j in start until end) sum+=values[j]
             raw[i]=(sum/(end-start).coerceAtLeast(1)).toInt().coerceIn(0,maxValue)
         }
-        return demosaic(raw,first.width,first.height,first.bits,first.cfa)
+        return demosaic(raw,first.width,first.height,first.bits,first.white-first.black,first.cfa)
     }
 
     private fun parse(file:File):RawFrame {
@@ -45,17 +45,17 @@ internal object DngSensorStacker {
         val ifd=b.getInt(4).toLong() and 0xffffffffL
         require(ifd+2<bytes.size) { "Invalid DNG IFD" }
         b.position(ifd.toInt()); val n=b.short.toInt() and 65535
-        data class Entry(val type:Int,val count:Long,val valueOffset:Int)
+        data class Entry(val type:Int,val count:Long,val valueOffset:Int,val inlinePosition:Int)
         val tags=HashMap<Int,Entry>()
         repeat(n) {
             val tag=b.short.toInt() and 65535; val type=b.short.toInt() and 65535
             val count=b.int.toLong() and 0xffffffffL; val value=b.int
-            tags[tag]=Entry(type,count,value)
+            tags[tag]=Entry(type,count,value,b.position()-4)
         }
         fun values(tag:Int):LongArray {
             val e=tags[tag]?:return longArrayOf()
             val unit=when(e.type){1,2,6,7->1;3,8->2;4,9,11->4;else->error("Unsupported TIFF field type")}
-            val size=e.count*unit; val pos=if(size<=4) b.position()-12 else e.valueOffset
+            val size=e.count*unit; val pos=if(size<=4) e.inlinePosition else e.valueOffset
             require(pos>=0 && pos.toLong()+size<=bytes.size) { "Invalid DNG metadata tag" }
             val d=ByteBuffer.wrap(bytes).order(order); d.position(pos)
             return LongArray(e.count.toInt()) {
@@ -100,7 +100,7 @@ internal object DngSensorStacker {
                 val xx=(x+dx).coerceIn(0,w-1);val yy=(y+dy).coerceIn(0,h-1);val v=sample(xx,yy)
                 when(channel(xx,yy)){0->{r+=v;rc++};2->{bl+=v;bc++};else->{g+=v;gc++}}
             }
-            val center=sample(x,y)
+            val center=(sample(x,y)).coerceAtLeast(0f)
             if(own==0){r=center;rc=1};if(own==1){g=center;gc=1};if(own==2){bl=center;bc=1}
             val rr=(r/rc.coerceAtLeast(1)/maxValue*255).toInt().coerceIn(0,255)
             val gg=(g/gc.coerceAtLeast(1)/maxValue*255).toInt().coerceIn(0,255)
