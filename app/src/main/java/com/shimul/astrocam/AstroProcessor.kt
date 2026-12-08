@@ -33,12 +33,19 @@ internal object AstroProcessor {
             bitmap.recycle()
         }
         require(pixels.isNotEmpty()) { "No readable frames were captured" }
-        val reference = pixels.first()
         val trails = mode == "STAR_TRAILS"
-        val refHigh = if (trails) null else highPass(reference, width, height)
+        val alignScale = 4
+        val alignWidth = (width + alignScale - 1) / alignScale
+        val alignHeight = (height + alignScale - 1) / alignScale
+        val refHigh = if (trails) null else highPass(sampleForAlignment(pixels.first(), width, height, alignScale), alignWidth, alignHeight)
         val shifts = mutableListOf(0 to 0)
         for (i in 1 until pixels.size) {
-            shifts += if (trails) 0 to 0 else estimateShift(refHigh!!, highPass(pixels[i], width, height), width, height)
+            if (trails) shifts += 0 to 0
+            else {
+                val small = sampleForAlignment(pixels[i], width, height, alignScale)
+                val shift = estimateShift(refHigh!!, highPass(small, alignWidth, alignHeight), alignWidth, alignHeight)
+                shifts += (shift.first * alignScale) to (shift.second * alignScale)
+            }
         }
         val output = IntArray(width * height)
         val red = IntArray(pixels.size)
@@ -100,6 +107,16 @@ internal object AstroProcessor {
         var sum = 0
         for (i in start until end) sum += values[i]
         return (sum.toFloat() / (end - start).coerceAtLeast(1)).toInt()
+    }
+
+    private fun sampleForAlignment(pixels: IntArray, width: Int, height: Int, scale: Int): IntArray {
+        val smallWidth = (width + scale - 1) / scale
+        val smallHeight = (height + scale - 1) / scale
+        return IntArray(smallWidth * smallHeight) { index ->
+            val x = (index % smallWidth) * scale
+            val y = (index / smallWidth) * scale
+            pixels[y.coerceAtMost(height - 1) * width + x.coerceAtMost(width - 1)]
+        }
     }
 
     private fun highPass(pixels: IntArray, width: Int, height: Int): FloatArray {
