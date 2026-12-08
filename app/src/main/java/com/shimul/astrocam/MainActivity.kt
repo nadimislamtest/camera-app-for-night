@@ -3,6 +3,7 @@ package com.shimul.astrocam
 import android.Manifest
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,6 +11,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Build
+import android.util.Size
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
@@ -24,7 +26,9 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,9 +40,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +56,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -68,6 +75,20 @@ private enum class AstroMode(val title: String, val frames: Int, val gapMs: Long
 }
 
 private enum class AppPage { CAMERA, GALLERY, SETTINGS }
+
+private data class CaptureSession(val mode: String, val timestamp: Long, val frames: Int, val alignedFrames: Int, val photoName: String)
+private fun sessionsToJson(items: List<CaptureSession>): String {
+    val array = JSONArray()
+    items.forEach { item -> array.put(JSONObject().put("mode", item.mode).put("timestamp", item.timestamp).put("frames", item.frames).put("alignedFrames", item.alignedFrames).put("photoName", item.photoName)) }
+    return array.toString()
+}
+private fun sessionsFromJson(raw: String?): List<CaptureSession> = runCatching {
+    val array = JSONArray(raw ?: "[]")
+    (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        CaptureSession(item.optString("mode"), item.optLong("timestamp"), item.optInt("frames"), item.optInt("alignedFrames"), item.optString("photoName"))
+    }.sortedByDescending { it.timestamp }.take(200)
+}.getOrDefault(emptyList())
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -97,36 +118,31 @@ private fun AstroCamApp() {
     var savedUri by remember { mutableStateOf<Uri?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var gallery by remember { mutableStateOf(listOf<Pair<String, Uri>>()) }
+    var sessions by remember { mutableStateOf(sessionsFromJson(prefs.getString("sessions", "[]"))) }
     var darkTheme by remember { mutableStateOf(prefs.getBoolean("amoled", true)) }
     var saveOriginals by remember { mutableStateOf(prefs.getBoolean("originals", false)) }
     var autoEnhance by remember { mutableStateOf(prefs.getBoolean("enhance", true)) }
     var deviceInfo by remember { mutableStateOf("Checking camera capabilities…") }
-    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        if (uri != null) {
-            scope.launch {
-                runCatching {
-                    val json = JSONObject().put("version", 1)
-                        .put("mode", selectedMode.name).put("amoled", darkTheme)
-                        .put("saveOriginals", saveOriginals).put("autoEnhance", autoEnhance)
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(json.toString(2)) }
-                    status = "Settings backup exported"
-                }.onFailure { status = "Backup failed: ${it.localizedMessage}" }
-            }
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            runCatching { withContext(Dispatchers.IO) { AstroBackup.export(context, uri, prefs) } }
+                .onSuccess { status = "Full backup exported (settings + sessions + AstroCam photos)" }
+                .onFailure { status = "Backup failed: ${it.localizedMessage}" }
         }
     }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            runCatching {
-                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Empty backup")
-                val data = JSONObject(json)
-                selectedMode = runCatching { AstroMode.valueOf(data.optString("mode")) }.getOrDefault(AstroMode.MILKY_WAY)
-                darkTheme = data.optBoolean("amoled", true)
-                saveOriginals = data.optBoolean("saveOriginals", false)
-                autoEnhance = data.optBoolean("autoEnhance", true)
-                prefs.edit().putString("mode", selectedMode.name).putBoolean("amoled", darkTheme)
-                    .putBoolean("originals", saveOriginals).putBoolean("enhance", autoEnhance).apply()
-                status = "Settings restored successfully"
-            }.onFailure { status = "Restore failed: ${it.localizedMessage}" }
+        if (uri != null) scope.launch {
+            runCatching { withContext(Dispatchers.IO) { AstroBackup.restore(context, uri, prefs) } }
+                .onSuccess { count ->
+                    selectedMode = runCatching { AstroMode.valueOf(prefs.getString("mode", AstroMode.MILKY_WAY.name) ?: AstroMode.MILKY_WAY.name) }.getOrDefault(AstroMode.MILKY_WAY)
+                    darkTheme = prefs.getBoolean("amoled", true)
+                    saveOriginals = prefs.getBoolean("originals", false)
+                    autoEnhance = prefs.getBoolean("enhance", true)
+                    sessions = sessionsFromJson(prefs.getString("sessions", "[]"))
+                    status = "Restore complete: \$count photos restored"
+                    refreshGallery()
+                }
+                .onFailure { status = "Restore failed: ${it.localizedMessage}" }
         }
     }
 
@@ -211,12 +227,17 @@ private fun AstroCamApp() {
                                     status = "Capturing frame ${index + 1} of $frameCount"
                                     if (index < frameCount - 1) delay(selectedMode.gapMs)
                                 }
-                                status = if (selectedMode == AstroMode.STAR_TRAILS) "Compositing bright pixels" else "Blending and enhancing frames"
-                                val bitmap = withContext(Dispatchers.IO) { composeFrames(files, selectedMode, autoEnhance) }
+                                status = if (selectedMode == AstroMode.STAR_TRAILS) "Compositing star trails" else "Aligning stars and robust stacking"
+                                val processed = withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance) }
+                                val bitmap = processed.bitmap
                                 progress = 0.94f
                                 val uri = withContext(Dispatchers.IO) { saveBitmap(context, bitmap) }
                                 savedUri = uri
                                 bitmap.recycle()
+                                val photoName = queryDisplayName(context, uri) ?: "AstroCam_${System.currentTimeMillis()}.jpg"
+                                val session = CaptureSession(selectedMode.name, System.currentTimeMillis(), frameCount, processed.alignedFrames, photoName)
+                                sessions = (listOf(session) + sessions).take(200)
+                                prefs.edit().putString("sessions", sessionsToJson(sessions)).apply()
                                 if (saveOriginals) {
                                     withContext(Dispatchers.IO) {
                                         files.forEachIndexed { i, f -> copyOriginal(context, f, "AstroCam_Original_${System.currentTimeMillis()}_$i.jpg") }
@@ -234,13 +255,15 @@ private fun AstroCamApp() {
                         }
                     }
                 )
-                AppPage.GALLERY -> GalleryPage(padding, gallery, onRefresh = { refreshGallery() })
+                AppPage.GALLERY -> GalleryPage(padding, gallery, sessions, onRefresh = { refreshGallery() }, onOpen = { uri ->
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+                })
                 AppPage.SETTINGS -> SettingsPage(
                     padding, darkTheme, { darkTheme = it; prefs.edit().putBoolean("amoled", it).apply() },
                     saveOriginals, { saveOriginals = it; prefs.edit().putBoolean("originals", it).apply() },
                     autoEnhance, { autoEnhance = it; prefs.edit().putBoolean("enhance", it).apply() },
-                    deviceInfo, onBackup = { backupLauncher.launch("AstroCam_Settings_Backup.json") },
-                    onRestore = { restoreLauncher.launch(arrayOf("application/json")) },
+                    deviceInfo, onBackup = { backupLauncher.launch("AstroCam_Full_Backup.zip") },
+                    onRestore = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
                     onReset = {
                         selectedMode = AstroMode.MILKY_WAY; darkTheme = true; saveOriginals = false; autoEnhance = true
                         prefs.edit().clear().apply(); status = "Preferences reset"
@@ -309,7 +332,7 @@ private fun CameraPage(
 }
 
 @Composable
-private fun GalleryPage(padding: PaddingValues, photos: List<Pair<String, Uri>>, onRefresh: () -> Unit) {
+private fun GalleryPage(padding: PaddingValues, photos: List<Pair<String, Uri>>, sessions: List<CaptureSession>, onRefresh: () -> Unit, onOpen: (Uri) -> Unit) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text("Your Astro Gallery", color = Color.White, fontSize = 22.sp); Text("${photos.size} saved images", color = Color(0xFF9AA6C4), fontSize = 12.sp) }
@@ -325,16 +348,51 @@ private fun GalleryPage(padding: PaddingValues, photos: List<Pair<String, Uri>>,
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(photos) { photo ->
-                    Surface(color = Color(0xFF11172A), shape = RoundedCornerShape(14.dp)) {
-                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Image, null, tint = Color(0xFF65E4C5), modifier = Modifier.size(28.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) { Text(photo.first, color = Color.White, fontSize = 13.sp); Text("Pictures/AstroCam", color = Color(0xFF9AA6C4), fontSize = 10.sp) }
+                item { Text("PHOTOS", color = Color(0xFF9AA6C4), fontSize = 10.sp) }
+                items(photos) { photo -> GalleryPhotoRow(photo, onOpen) }
+                if (sessions.isNotEmpty()) {
+                    item { Text("CAPTURE HISTORY", color = Color(0xFF9AA6C4), fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp)) }
+                    items(sessions) { session ->
+                        Surface(color = Color(0xFF11172A), shape = RoundedCornerShape(14.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.AutoAwesome, null, tint = Color(0xFF9B8CFF), modifier = Modifier.size(26.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(session.mode.replace('_', ' '), color = Color.White, fontSize = 13.sp)
+                                    Text("${session.frames} frames • ${session.alignedFrames} aligned • ${SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(session.timestamp))}", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+                                    Text(session.photoName, color = Color(0xFF8792AF), fontSize = 10.sp)
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun GalleryPhotoRow(photo: Pair<String, Uri>, onOpen: (Uri) -> Unit) {
+    val context = LocalContext.current
+    val thumbnail by produceState<Bitmap?>(initialValue = null, key1 = photo.second) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 29) context.contentResolver.loadThumbnail(photo.second, Size(240, 180), null)
+                else context.contentResolver.openInputStream(photo.second)?.use { stream -> BitmapFactory.decodeStream(stream, null, BitmapFactory.Options().apply { inSampleSize = 8 }) }
+            }.getOrNull()
+        }
+    }
+    Surface(color = Color(0xFF11172A), shape = RoundedCornerShape(14.dp), modifier = Modifier.clickable { onOpen(photo.second) }) {
+        Row(Modifier.fillMaxWidth().padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (thumbnail != null) Image(bitmap = thumbnail!!.asImageBitmap(), contentDescription = photo.first, modifier = Modifier.size(76.dp, 58.dp))
+            else Icon(Icons.Default.Image, null, tint = Color(0xFF65E4C5), modifier = Modifier.size(54.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(photo.first, color = Color.White, fontSize = 13.sp)
+                Text("Tap to open • Pictures/AstroCam", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+            }
+            Icon(Icons.Default.OpenInNew, null, tint = Color(0xFF9AA6C4))
         }
     }
 }
@@ -362,7 +420,7 @@ private fun SettingsPage(
             OutlinedButton(onClick = onRestore, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Download, null); Spacer(Modifier.width(5.dp)); Text("Restore") }
         }
         OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) { Text("Reset preferences") }
-        Text("Backup currently contains app preferences, not photo files. Photos remain in your device gallery.", color = Color(0xFF8792AF), fontSize = 10.sp)
+        Text("ZIP backup includes preferences, capture history, processed photos and saved original frames. Restore adds photos to Pictures/AstroCam.", color = Color(0xFF8792AF), fontSize = 10.sp)
     }
 }
 
@@ -406,45 +464,6 @@ private suspend fun captureToFile(capture: ImageCapture, file: File, executor: E
         })
     }
 
-private fun composeFrames(files: List<File>, mode: AstroMode, enhance: Boolean): Bitmap {
-    val decoded = files.mapNotNull { file ->
-        BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = 2 })
-    }
-    require(decoded.isNotEmpty()) { "No image frames were captured" }
-    val width = decoded.first().width
-    val height = decoded.first().height
-    val valid = decoded.filter { it.width == width && it.height == height }
-    val arrays = valid.map { bmp -> IntArray(width * height).also { bmp.getPixels(it, 0, width, 0, 0, width, height) } }
-    val outPixels = IntArray(width * height)
-    val values = IntArray(arrays.size)
-    for (i in outPixels.indices) {
-        var rs = 0; var gs = 0; var bs = 0
-        var maxR = 0; var maxG = 0; var maxB = 0
-        for (a in arrays.indices) {
-            val p = arrays[a][i]
-            val r = (p shr 16) and 255; val g = (p shr 8) and 255; val b = p and 255
-            values[a] = (r + g + b) / 3
-            rs += r; gs += g; bs += b
-            if (r + g + b > maxR + maxG + maxB) { maxR = r; maxG = g; maxB = b }
-        }
-        val trail = mode == AstroMode.STAR_TRAILS
-        val divisor = arrays.size.coerceAtLeast(1)
-        var r = if (trail) maxR else rs / divisor
-        var g = if (trail) maxG else gs / divisor
-        var b = if (trail) maxB else bs / divisor
-        if (enhance && mode != AstroMode.MOON) {
-            r = ((r - 5).coerceAtLeast(0) * 1.10f).toInt().coerceIn(0, 255)
-            g = ((g - 4).coerceAtLeast(0) * 1.08f).toInt().coerceIn(0, 255)
-            b = ((b - 3).coerceAtLeast(0) * 1.07f).toInt().coerceIn(0, 255)
-        }
-        outPixels[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-    }
-    val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    result.setPixels(outPixels, 0, width, 0, 0, width, height)
-    decoded.forEach { it.recycle() }
-    return result
-}
-
 private fun saveBitmap(context: Context, bitmap: Bitmap): Uri {
     val name = "AstroCam_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.jpg"
     val values = ContentValues().apply {
@@ -482,4 +501,12 @@ private fun readCameraCapabilities(context: Context): String {
         val raw = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps
         "Rear camera detected\nFocal length: $focal\nManual sensor control: ${CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps}\nRAW/DNG capability: $raw\nExposure range: ${exposure?.lower ?: "?"}–${exposure?.upper ?: "?"} ns\nISO range: ${iso?.lower ?: "?"}–${iso?.upper ?: "?"}\n\nActual controls depend on this camera and Android firmware."
     }.getOrElse { "Camera capability information is unavailable on this device: ${it.localizedMessage}" }
+}
+
+
+private fun queryDisplayName(context: Context, uri: Uri): String? {
+    context.contentResolver.query(uri, arrayOf(MediaStore.Images.Media.DISPLAY_NAME), null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) return cursor.getString(0)
+    }
+    return null
 }
