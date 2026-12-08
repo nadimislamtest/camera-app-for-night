@@ -34,9 +34,9 @@ internal object AstroAdvancedProcessor {
         val xs = floatArrayOf(0f, 48f, 112f, 176f, 224f, 255f)
         val ys = floatArrayOf(0f, shadows, darks, lights, highlights, 255f).map { it.coerceIn(0f,255f) }.toFloatArray()
         for (i in 1 until ys.size) ys[i] = max(ys[i], ys[i-1])
-        val m = FloatArray(5)
-        for (i in 0..3) m[i] = (ys[i+1]-ys[i])/(xs[i+1]-xs[i])
-        m[4] = m[3]
+        val m = FloatArray(6)
+        for (i in 0..4) m[i] = (ys[i+1]-ys[i])/(xs[i+1]-xs[i])
+        m[5] = m[4]
         return IntArray(256) { x ->
             val i = when { x < 48 -> 0; x < 112 -> 1; x < 176 -> 2; x < 224 -> 3; else -> 4 }
             val t = (x-xs[i])/(xs[i+1]-xs[i])
