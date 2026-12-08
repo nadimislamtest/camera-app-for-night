@@ -32,13 +32,14 @@ internal object AstroProcessor {
         val shifts = mutableListOf(0 to 0)
         for (i in 1 until pixels.size) shifts += estimateShift(refHigh, highPass(pixels[i], width, height), width, height)
         val output = IntArray(width * height)
-        val channels = IntArray(pixels.size)
+        val red = IntArray(pixels.size)
+        val green = IntArray(pixels.size)
+        val blue = IntArray(pixels.size)
         val trails = mode == "STAR_TRAILS"
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val outIndex = y * width + x
                 var maxR = 0; var maxG = 0; var maxB = 0
-                var sumR = 0; var sumG = 0; var sumB = 0
                 var count = 0
                 for (frame in pixels.indices) {
                     val (dx, dy) = shifts[frame]
@@ -54,9 +55,10 @@ internal object AstroProcessor {
                         if (g > maxG) maxG = g
                         if (b > maxB) maxB = b
                     } else {
-                        channels[count++] = r
-                        sumR += g // temporary accumulation is replaced below by independent channel arrays
-                        sumB += b
+                        red[count] = r
+                        green[count] = g
+                        blue[count] = b
+                        count++
                     }
                 }
                 var r: Int
@@ -65,20 +67,6 @@ internal object AstroProcessor {
                 if (trails) {
                     r = maxR; g = maxG; b = maxB
                 } else {
-                    val red = IntArray(count)
-                    val green = IntArray(count)
-                    val blue = IntArray(count)
-                    var n = 0
-                    for (frame in pixels.indices) {
-                        val (dx, dy) = shifts[frame]
-                        val sx = x + dx; val sy = y + dy
-                        if (sx !in 0 until width || sy !in 0 until height) continue
-                        val p = pixels[frame][sy * width + sx]
-                        red[n] = (p ushr 16) and 255
-                        green[n] = (p ushr 8) and 255
-                        blue[n] = p and 255
-                        n++
-                    }
                     r = trimmedMean(red, count)
                     g = trimmedMean(green, count)
                     b = trimmedMean(blue, count)
