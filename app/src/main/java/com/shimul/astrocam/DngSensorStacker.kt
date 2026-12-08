@@ -16,11 +16,11 @@ internal object DngSensorStacker {
         require(frames.all { it.width==first.width && it.height==first.height && it.bits==first.bits && it.cfa.contentEquals(first.cfa) }) { "DNG sensor layouts do not match" }
         val dark=darkFile?.takeIf { it.exists() }?.let(::parse)
         require(dark==null || (dark.width==first.width && dark.height==first.height && dark.bits==first.bits && dark.cfa.contentEquals(first.cfa))) { "Dark DNG does not match the light frames" }
-        val count=frames.size; val raw=IntArray(first.pixels.size); val maxValue=(1 shl first.bits)-1
+        val count=frames.size; val raw=IntArray(first.pixels.size); val maxValue=(1 shl first.bits)-1; val values=IntArray(count)
         val transforms=frames.mapIndexed { index, frame -> if(index==0) Transform(0,0,0f) else estimateTransform(first.pixels,frame.pixels,first.width,first.height) }\n        val matrices=transforms.map { t -> val rad=Math.toRadians(t.angle.toDouble()); floatArrayOf(kotlin.math.cos(rad).toFloat(),kotlin.math.sin(rad).toFloat(),t.dx.toFloat(),t.dy.toFloat()) }\n        val cx=(first.width-1)/2f; val cy=(first.height-1)/2f
         for(i in raw.indices) {
             val x=i%first.width; val y=i/first.width
-            val values=IntArray(count); var valid=0
+            var valid=0
             for(f in frames.indices) {
                 val frame=frames[f]; val sx=x+shifts[f].first; val sy=y+shifts[f].second
                 if(sx !in 0 until first.width || sy !in 0 until first.height) continue
