@@ -128,9 +128,9 @@ private fun AstroCamApp() {
             val rows = mutableListOf<Pair<String, Uri>>()
             val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
             val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
-            val selection = "${MediaStore.Images.Media.RELATIVE_PATH}=?"
-            val args = arrayOf("Pictures/AstroCam/")
-            context.contentResolver.query(collection, projection, if (Build.VERSION.SDK_INT >= 29) selection else null, if (Build.VERSION.SDK_INT >= 29) args else null, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
+            val selection = if (Build.VERSION.SDK_INT >= 29) "${MediaStore.Images.Media.RELATIVE_PATH}=?" else "${MediaStore.Images.Media.DATA} LIKE ?"
+            val args = if (Build.VERSION.SDK_INT >= 29) arrayOf("Pictures/AstroCam/") else arrayOf("%/Pictures/AstroCam/%")
+            context.contentResolver.query(collection, projection, selection, args, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
                 val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
                 val nameCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
                 while (c.moveToNext()) rows.add(c.getString(nameCol) to Uri.withAppendedPath(collection, c.getLong(idCol).toString()))
