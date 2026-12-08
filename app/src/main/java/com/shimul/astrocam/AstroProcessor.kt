@@ -28,14 +28,16 @@ internal object AstroProcessor {
             IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
         }
         val reference = pixels.first()
-        val refHigh = highPass(reference, width, height)
+        val trails = mode == "STAR_TRAILS"
+        val refHigh = if (trails) null else highPass(reference, width, height)
         val shifts = mutableListOf(0 to 0)
-        for (i in 1 until pixels.size) shifts += estimateShift(refHigh, highPass(pixels[i], width, height), width, height)
+        for (i in 1 until pixels.size) {
+            shifts += if (trails) 0 to 0 else estimateShift(refHigh!!, highPass(pixels[i], width, height), width, height)
+        }
         val output = IntArray(width * height)
         val red = IntArray(pixels.size)
         val green = IntArray(pixels.size)
         val blue = IntArray(pixels.size)
-        val trails = mode == "STAR_TRAILS"
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val outIndex = y * width + x
