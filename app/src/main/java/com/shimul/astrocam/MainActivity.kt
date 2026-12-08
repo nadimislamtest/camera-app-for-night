@@ -22,6 +22,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.camera2.interop.Camera2CameraControl
 import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.Camera
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalCamera2Interop::class)
 @Composable
 private fun AstroCamApp() {
     val context = LocalContext.current
@@ -180,6 +182,12 @@ private fun AstroCamApp() {
                     darkTheme = prefs.getBoolean("amoled", true)
                     saveOriginals = prefs.getBoolean("originals", false)
                     autoEnhance = prefs.getBoolean("enhance", true)
+                    rawCaptureEnabled = prefs.getBoolean("raw_capture", false)
+                    manualEnabled = prefs.getBoolean("manual_sensor", false)
+                    manualIso = prefs.getInt("manual_iso", 800)
+                    manualExposureNs = prefs.getLong("manual_exposure_ns", 2_000_000_000L)
+                    manualFocusDiopters = prefs.getFloat("manual_focus_diopters", 0f)
+                    whiteBalance = prefs.getString("white_balance", "AUTO") ?: "AUTO"
                     sessions = sessionsFromJson(prefs.getString("sessions", "[]"))
                     status = "Restore complete: $count photos restored"
                     refreshGallery()
@@ -446,6 +454,8 @@ private fun AstroCamApp() {
                     onRestore = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
                     onReset = {
                         selectedMode = AstroMode.MILKY_WAY; darkTheme = true; saveOriginals = false; autoEnhance = true
+                        rawCaptureEnabled = false; manualEnabled = false; manualIso = 800; manualExposureNs = 2_000_000_000L
+                        manualFocusDiopters = 0f; whiteBalance = "AUTO"
                         prefs.edit().clear().apply(); status = "Preferences reset"
                     }
                 )
@@ -524,7 +534,7 @@ private fun CameraPage(
                 Text("Zoom  ${"%.1f".format(Locale.US, zoomRatio)}×", color = Color.White, fontSize = 12.sp)
                 Slider(value = zoomRatio.coerceIn(1f, maxZoom.coerceAtLeast(1f)), onValueChange = onZoom, valueRange = 1f..maxZoom.coerceAtLeast(1.01f), enabled = maxZoom > 1.01f)
                 Text("Exposure compensation  $exposureIndex EV steps", color = Color.White, fontSize = 12.sp)
-                Slider(value = exposureIndex.toFloat().coerceIn(minExposure.toFloat(), maxExposure.toFloat()), onValueChange = { onExposure(it.toInt()) }, valueRange = minExposure.toFloat()..maxExposure.coerceAtLeast(minExposure + 1).toFloat(), enabled = maxExposure > minExposure)
+                Slider(value = exposureIndex.toFloat().coerceIn(minExposure.toFloat(), maxExposure.toFloat()), onValueChange = { onExposure(it.toInt()) }, valueRange = minExposure.toFloat()..maxExposure.coerceAtLeast(minExposure + 1).toFloat(), enabled = maxExposure > minExposure && !manualEnabled)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("RAW + JPEG / DNG", color = Color.White, fontSize = 12.sp)
@@ -802,6 +812,7 @@ private fun copyOriginal(context: Context, file: File, name: String) {
     context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
 }
 
+@OptIn(ExperimentalCamera2Interop::class)
 private fun readManualCameraRanges(context: Context, camera: Camera): ManualCameraRanges? = runCatching {
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     val id = Camera2CameraInfo.from(camera.cameraInfo).cameraId
