@@ -264,7 +264,7 @@ private fun AstroCamApp() {
                     padding, darkTheme, { darkTheme = it; prefs.edit().putBoolean("amoled", it).apply() },
                     saveOriginals, { saveOriginals = it; prefs.edit().putBoolean("originals", it).apply() },
                     autoEnhance, { autoEnhance = it; prefs.edit().putBoolean("enhance", it).apply() },
-                    deviceInfo, onBackup = { backupLauncher.launch("AstroCam_Full_Backup.zip") },
+                    deviceInfo, status = status, onBackup = { backupLauncher.launch("AstroCam_Full_Backup.zip") },
                     onRestore = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
                     onReset = {
                         selectedMode = AstroMode.MILKY_WAY; darkTheme = true; saveOriginals = false; autoEnhance = true
@@ -403,7 +403,7 @@ private fun GalleryPhotoRow(photo: Pair<String, Uri>, onOpen: (Uri) -> Unit) {
 private fun SettingsPage(
     padding: PaddingValues, amoled: Boolean, onAmoled: (Boolean) -> Unit,
     originals: Boolean, onOriginals: (Boolean) -> Unit, enhance: Boolean, onEnhance: (Boolean) -> Unit,
-    capabilities: String, onBackup: () -> Unit, onRestore: () -> Unit, onReset: () -> Unit
+    capabilities: String, status: String, onBackup: () -> Unit, onRestore: () -> Unit, onReset: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Settings", color = Color.White, fontSize = 24.sp)
@@ -417,6 +417,7 @@ private fun SettingsPage(
             Text(capabilities, Modifier.padding(14.dp), color = Color(0xFFD0D5E5), fontSize = 12.sp, lineHeight = 18.sp)
         }
         Text("BACKUP & RESTORE", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        Text(status, color = Color(0xFF65E4C5), fontSize = 11.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onBackup, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Upload, null); Spacer(Modifier.width(5.dp)); Text("Export") }
             OutlinedButton(onClick = onRestore, modifier = Modifier.weight(1f)) { Icon(Icons.Default.Download, null); Spacer(Modifier.width(5.dp)); Text("Restore") }
