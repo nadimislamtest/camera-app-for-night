@@ -12,6 +12,8 @@ import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.Build
 import android.util.Size
+import android.view.MotionEvent
+import java.util.concurrent.TimeUnit
 import android.os.Bundle
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
@@ -23,6 +25,7 @@ import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -498,6 +501,16 @@ private fun CameraPreview(modifier: Modifier = Modifier, onReady: (ImageCapture,
                     val capture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).setJpegQuality(100).build()
                     provider.unbindAll()
                     val cam = provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, capture)
+                    view.setOnTouchListener { _, event ->
+                        if (event.action == MotionEvent.ACTION_UP) {
+                            val point = view.meteringPointFactory.createPoint(event.x, event.y)
+                            val action = FocusMeteringAction.Builder(point)
+                                .setAutoCancelDuration(5, TimeUnit.SECONDS)
+                                .build()
+                            cam.cameraControl.startFocusAndMetering(action)
+                        }
+                        true
+                    }
                     onReady(capture, cam)
                 }
             }, ContextCompat.getMainExecutor(ctx))

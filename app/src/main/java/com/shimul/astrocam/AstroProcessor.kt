@@ -17,7 +17,11 @@ internal object AstroProcessor {
         BitmapFactory.decodeFile(files.first().absolutePath, bounds)
         val sourcePixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
         // Preserve useful detail on standard 12 MP JPEGs; bound 200 MP modes to avoid OOM.
-        val sampleSize = if (sourcePixels > 50_000_000L) 8 else 2
+        val sampleSize = when {
+            sourcePixels > 50_000_000L -> 8
+            files.size > 16 -> 4
+            else -> 2
+        }
         var width = 0
         var height = 0
         val pixels = mutableListOf<IntArray>()
@@ -54,7 +58,8 @@ internal object AstroProcessor {
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val outIndex = y * width + x
-                var maxR = 0; var maxG = 0; var maxB = 0
+                var brightestColor = 0
+                var brightestLuma = -1f
                 var count = 0
                 for (frame in pixels.indices) {
                     val (dx, dy) = shifts[frame]
@@ -66,9 +71,11 @@ internal object AstroProcessor {
                     val g = (p ushr 8) and 255
                     val b = p and 255
                     if (trails) {
-                        if (r > maxR) maxR = r
-                        if (g > maxG) maxG = g
-                        if (b > maxB) maxB = b
+                        val luma = 0.2126f * r + 0.7152f * g + 0.0722f * b
+                        if (luma > brightestLuma) {
+                            brightestLuma = luma
+                            brightestColor = p
+                        }
                     } else {
                         red[count] = r
                         green[count] = g
@@ -80,7 +87,9 @@ internal object AstroProcessor {
                 var g: Int
                 var b: Int
                 if (trails) {
-                    r = maxR; g = maxG; b = maxB
+                    r = (brightestColor ushr 16) and 255
+                    g = (brightestColor ushr 8) and 255
+                    b = brightestColor and 255
                 } else {
                     r = trimmedMean(red, count)
                     g = trimmedMean(green, count)
