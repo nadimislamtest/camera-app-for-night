@@ -28,7 +28,7 @@ internal object AstroBackup {
             zip.closeEntry()
 
             val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH)
+            val projection = if (Build.VERSION.SDK_INT >= 29) arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.RELATIVE_PATH) else arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
             val selection: String
             val args: Array<String>
             if (Build.VERSION.SDK_INT >= 29) {
