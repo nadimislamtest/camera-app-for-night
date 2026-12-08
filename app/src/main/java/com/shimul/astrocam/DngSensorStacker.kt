@@ -8,7 +8,7 @@ import kotlin.math.min
 
 /** Uncompressed single-plane CFA DNG sensor-domain stacker. Unsupported DNG layouts fail closed. */
 internal object DngSensorStacker {
-    private data class RawFrame(val width:Int,val height:Int,val bits:Int,val pixels:IntArray,val black:Int,val white:Int,val cfa:IntArray)
+    private data class RawFrame(val width:Int,val height:Int,val bits:Int,val pixels:IntArray,val black:Int,val white:Int,val cfa:IntArray)\n    private data class Transform(val dx:Int,val dy:Int,val angle:Float)
 
     fun stack(files:List<File>,darkFile:File?=null):Bitmap {
         require(files.size>=2) { "RAW stacking needs at least two DNG frames" }
@@ -17,7 +17,7 @@ internal object DngSensorStacker {
         val dark=darkFile?.takeIf { it.exists() }?.let(::parse)
         require(dark==null || (dark.width==first.width && dark.height==first.height && dark.bits==first.bits && dark.cfa.contentEquals(first.cfa))) { "Dark DNG does not match the light frames" }
         val count=frames.size; val raw=IntArray(first.pixels.size); val maxValue=(1 shl first.bits)-1
-        val shifts=frames.mapIndexed { index, frame -> if(index==0) 0 to 0 else estimateShift(first.pixels,frame.pixels,first.width,first.height) }
+        val transforms=frames.mapIndexed { index, frame -> if(index==0) Transform(0,0,0f) else estimateTransform(first.pixels,frame.pixels,first.width,first.height) }
         for(i in raw.indices) {
             val x=i%first.width; val y=i/first.width
             val values=IntArray(count); var valid=0
@@ -38,34 +38,41 @@ internal object DngSensorStacker {
     }
 
 
-    /** Translation registration in the CFA plane; offsets are even to preserve Bayer phase. */
-    private fun estimateShift(reference:IntArray, source:IntArray, w:Int, h:Int):Pair<Int,Int> {
-        val radius=12; val step=12
-        var bestX=0; var bestY=0; var best=Double.NEGATIVE_INFINITY
-        val cx=w/2; val cy=h/2
-        for(dy in -radius..radius step 2) for(dx in -radius..radius step 2) {
-            var dot=0.0; var aa=0.0; var bb=0.0
-            var y=maxOf(20,cy-h/3)
-            while(y<minOf(h-20,cy+h/3)) {
-                var x=maxOf(20,cx-w/3)
-                while(x<minOf(w-20,cx+w/3)) {
-                    val ri=y*w+x; val sx=x+dx; val sy=y+dy
-                    if(sx in 1 until w-1 && sy in 1 until h-1) {
-                        val a=(reference[ri].toFloat()-(reference[ri-1]+reference[ri+1]+reference[ri-w]+reference[ri+w])/4f)
-                        val si=sy*w+sx
-                        val b=(source[si].toFloat()-(source[si-1]+source[si+1]+source[si-w]+source[si+w])/4f)
-                        dot+=a*b; aa+=a*a; bb+=b*b
+    /** Star-pattern registration on the Bayer plane. Even shifts and same-parity sampling preserve CFA channels. */
+    private fun estimateTransform(reference:IntArray,source:IntArray,w:Int,h:Int):Transform {
+        val radius=12; val step=16; val cx=w/2f; val cy=h/2f
+        var best=Transform(0,0,0f); var bestScore=Double.NEGATIVE_INFINITY
+        for(angle in -12..12 step 2) {
+            val rad=Math.toRadians(angle.toDouble()); val cs=kotlin.math.cos(rad).toFloat(); val sn=kotlin.math.sin(rad).toFloat()
+            for(dy in -radius..radius step 2) for(dx in -radius..radius step 2) {
+                var dot=0.0;var aa=0.0;var bb=0.0
+                var y=maxOf(24,h/6)
+                while(y<minOf(h-24,h*5/6)) {
+                    var x=maxOf(24,w/6)
+                    while(x<minOf(w-24,w*5/6)) {
+                        val sx0=(cs*(x-cx)-sn*(y-cy)+cx+dx).toInt()
+                        val sy0=(sn*(x-cx)+cs*(y-cy)+cy+dy).toInt()
+                        var sx=sx0;var sy=sy0
+                        if((sx and 1)!=(x and 1)) sx+=if(sx<x) 1 else -1
+                        if((sy and 1)!=(y and 1)) sy+=if(sy<y) 1 else -1
+                        if(sx in 1 until w-1 && sy in 1 until h-1) {
+                            val ri=y*w+x;val si=sy*w+sx
+                            val a=reference[ri].toDouble()-(reference[ri-1]+reference[ri+1]+reference[ri-w]+reference[ri+w])/4.0
+                            val b=source[si].toDouble()-(source[si-1]+source[si+1]+source[si-w]+source[si+w])/4.0
+                            dot+=a*b;aa+=a*a;bb+=b*b
+                        }
+                        x+=step
                     }
-                    x+=step
+                    y+=step
                 }
-                y+=step
+                val score=if(aa>0 && bb>0) dot/kotlin.math.sqrt(aa*bb) else Double.NEGATIVE_INFINITY
+                if(score>bestScore){bestScore=score;best=Transform(dx,dy,angle.toFloat())}
             }
-            val score=if(aa>0 && bb>0) dot/kotlin.math.sqrt(aa*bb) else Double.NEGATIVE_INFINITY
-            if(score>best){best=score;bestX=dx;bestY=dy}
         }
-        return bestX to bestY
+        return best
     }
-\n    private fun parse(file:File):RawFrame {
+
+    private fun parse(file:File):RawFrame {
         val bytes=file.readBytes()
         require(bytes.size>=16) { "Invalid DNG file" }
         val order=when {
