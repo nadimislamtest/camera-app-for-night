@@ -1,36 +1,39 @@
-# AstroCam Premium
+# AstroCam Premium 2.0
 
-Native Android night-sky camera prototype for HONOR 400 and compatible Android devices.
+Native Android night-sky camera for HONOR 400 and compatible Android devices. The app works on-device and does not require an account, cloud service or network permission.
 
 ## Build
-GitHub Actions builds a debug APK on pushes to the default branch. Open **Actions → AstroCam Android APK → Artifacts** to download the generated APK.
+GitHub Actions builds a debug APK on pushes to the default branch. Open **Actions → AstroCam Android APK → Artifacts**.
 
-## Current features
-- Kotlin, Jetpack Compose and CameraX rear-camera preview/capture.
-- Five automatic capture presets: Milky Way, Star Field, Star Trails, Nightscape, Moon & Planet.
-- Timed multi-frame JPEG capture with progress, estimated remaining time, configurable 3–30 frame stacks and 0/3/5/10-second self-timer.
-- Live camera zoom, exposure-compensation, torch, manual ISO and sensor shutter-time controls where advertised by the active camera.
-- Optional full-resolution RAW_SENSOR DNG + JPEG capture through CameraX RAW_JPEG output when the selected camera advertises support; RAW mode captures one full-resolution still, while JPEG mode retains multi-frame stacking.
-- Lens-covered dark-frame capture at the selected manual ISO/shutter and basic per-pixel dark-frame subtraction when calibration settings match.
-- Rotation-aware star registration: coarse translation plus limited small-angle field-rotation correction before stacking.
-- Tap-to-focus and metering on the live preview.
-- On-device frame registration using small translational shifts, followed by a trimmed temporal mean to reduce isolated frame noise.
-- Star Trails mode preserves unaligned frames and selects the brightest source pixel by luminance, preserving natural RGB color instead of independently maximizing each color channel.
-- Adaptive processing resolution reduces memory pressure for large custom stacks.
-- Basic color/brightness enhancement and JPEG export to Pictures/AstroCam.
-- Adaptive image downsampling to limit memory use on high-resolution camera modes.
-- Gallery thumbnails, tap-to-open image viewing and capture-session history.
+## Capture
+- Five presets: Milky Way, Star Field, Star Trails, Nightscape, Moon & Planet.
+- Configurable 3–30 frame JPEG stacks, interval and self-timer.
+- RAW-capable devices can capture a burst of up to 10 full-resolution DNG + JPEG pairs per session. DNG originals are preserved in Pictures/AstroCam; the paired JPEG frames are aligned and stacked to produce the preview/result.
+- Manual ISO, sensor exposure time, focus and white balance when the active camera advertises the relevant Camera2 capability.
+- Zoom, exposure compensation, torch, tap-to-focus and composition grid.
+- Camera2 capability report for rear cameras, including manual sensor and RAW capability, ISO/exposure ranges, focal length, JPEG size, focus distance and stabilization metadata.
+
+## On-device processing
+- Translation plus limited rotation registration (search range ±3°) for star-field stacks.
+- Sigma-clipped temporal averaging to reduce transient noise and outliers.
+- Brightest-pixel RGB composite for Star Trails.
+- Adaptive downsampling and sequential frame decoding to reduce memory pressure.
+- Optional basic color/brightness enhancement.
+- JPEG output saved to Pictures/AstroCam.
+
+## Calibration and storage
+- Lens-covered dark-frame capture with ISO/exposure matching and basic JPEG-domain subtraction.
 - Optional preservation of original JPEG frames.
-- Camera2 capability report (manual sensor / RAW support, reported exposure and ISO ranges).
-- ZIP backup/restore containing app preferences, capture history, processed photos and saved original JPEG frames.
-- Offline operation; no AI service, account or network permission is required.
+- Gallery, capture history and ZIP backup/restore of settings, sessions, processed photos, original frames and saved dark-frame calibration.
+- DNG files are stored as originals and included when the platform exposes them through the AstroCam media collection.
 
 ## Important limitations
-This is still a computational night-camera prototype, not a replacement for a dedicated astronomy camera or telescope. Frame registration currently estimates **translation only**; it does not correct rotation, lens distortion, field rotation or perspective. The stack is a trimmed mean, not a full calibrated sigma-clipping pipeline. Star Trails is a simple brightest-pixel composite and does not yet subtract dark frames or model the sky background.
-
-The app uses CameraX 1.7.0. Manual ISO/shutter is applied through Camera2 interop only when MANUAL_SENSOR is advertised for the active lens. RAW+DNG is captured with CameraX RAW_JPEG only when that format is advertised by the active camera; RAW mode currently saves a single RAW+JPEG still rather than a multi-frame RAW stack. JPEG mode retains the multi-frame computational stack. Dark-frame subtraction is a basic JPEG-domain calibration and requires the lens to be fully covered and the exact ISO/shutter values to match; it is not equivalent to calibrated RAW dark-frame processing. Rotation correction currently searches a limited ±2° range and does not correct lens distortion, perspective, or large field rotation. CameraX and device firmware may clamp requested exposure values; only the captured result on a physical phone confirms what was actually applied. Output is downsampled for thermal and memory safety; standard-resolution JPEG input is processed at roughly one-quarter linear resolution, while very high-resolution input is downsampled more aggressively.
-
-Only a physical HONOR 400 test can confirm which controls its firmware exposes to third-party apps. Image quality depends on the phone camera, tripod stability, sky darkness, weather and light pollution. The app cannot create telescope-grade detail of distant galaxies.
+- RAW burst capture preserves multiple DNG files, but **does not yet perform native DNG/RAW sensor-domain stacking**. The processed stack uses the paired JPEG outputs. A proper RAW stack requires a DNG/RAW decoder and sensor-level calibration pipeline.
+- Dark-frame subtraction is JPEG-domain subtraction, not calibrated RAW dark-current correction.
+- Registration is limited to translation and small rotation; there is no full field-rotation, lens-distortion or perspective correction.
+- No automatic sky/foreground masking, calibrated hot-pixel map, advanced chroma denoise or professional curves/levels editor yet.
+- CameraX/Camera2 features depend on what the phone firmware exposes to third-party apps. A successful build does not confirm real-device camera behavior; physical HONOR 400 testing is still required.
+- Image quality depends on the selected camera, tripod stability, exposure limits, sky darkness, weather and light pollution. This app cannot create telescope-grade detail.
 
 ## Backup
-ZIP export includes preferences, the app's capture history, processed AstroCam photos and saved original frames. Restore imports these into the device's Pictures/AstroCam folder. It does not back up unrelated device photos.
+ZIP export includes app preferences, capture history, processed AstroCam photos, saved original frames and dark-frame calibration. Restore imports supported photos into Pictures/AstroCam.
