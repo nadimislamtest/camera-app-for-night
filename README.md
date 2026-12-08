@@ -1,17 +1,25 @@
 # AstroCam Premium
 
-Native Android astrophotography camera for HONOR 400.
+Native Android night-sky camera prototype for HONOR 400 and compatible Android devices.
 
 ## Build
-GitHub Actions builds a debug APK on every push to main. Download it from the workflow run's Artifacts section.
+GitHub Actions builds a debug APK on pushes to the default branch. Open **Actions → AstroCam Android APK → Artifacts** to download the generated APK.
 
-## Current implementation
-- Kotlin + Jetpack Compose + CameraX
-- Automatic capture workflow with progress and ETA
-- Milky Way, Star Field, Star Trails, Nightscape and Moon modes
-- Local gallery and session metadata
-- On-device automatic image enhancement and multi-frame blend
-- No AI/API dependency; works offline
-- Camera capability-aware controls and graceful fallbacks
+## Implemented
+- Kotlin, Jetpack Compose and CameraX rear-camera preview/capture.
+- Five automatic capture presets: Milky Way, Star Field, Star Trails, Nightscape, Moon & Planet.
+- Timed multi-frame JPEG capture with progress and estimated remaining time.
+- On-device multi-frame pixel blend, basic output enhancement and JPEG export to Pictures/AstroCam.
+- Optional preservation of original captured JPEG frames.
+- Gallery view for images saved by AstroCam.
+- Camera2 capability report (manual sensor / RAW support, reported exposure and ISO ranges).
+- Persistent preferences and JSON export/restore for app settings.
+- Offline operation; no AI service, account or network permission is required.
 
-Astrophotography quality depends on the camera capabilities exposed by the device, sky conditions, tripod stability and light pollution. This app does not promise telescope-grade galaxy detail.
+## Important processing limitations
+This version does **not** yet perform star detection and geometric frame registration, true long-exposure RAW/DNG acquisition, dark-frame calibration, sigma-clipping rejection, sky/foreground masking, or calibrated astronomical color/noise processing. The current Star Trails preset uses a simple brightest-pixel composite; it is not a precision star-trail renderer. CameraX JPEG capture uses the exposure behavior exposed by the device and does not guarantee long shutter times.
+
+The camera capability screen reports what Android exposes for the selected rear camera, but only a physical HONOR 400 test can confirm which controls its firmware actually makes available to third-party apps. Image quality depends on the phone camera, tripod stability, sky darkness, weather and light pollution. This app cannot create telescope-grade detail of distant galaxies.
+
+## Backup
+Settings export/restore currently covers preferences only. Photos and original frames remain in the device's Pictures/AstroCam folder and are not included in the JSON settings backup.
