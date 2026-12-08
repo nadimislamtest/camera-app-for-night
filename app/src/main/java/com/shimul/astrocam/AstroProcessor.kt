@@ -191,7 +191,7 @@ internal object AstroProcessor {
         val radius = 6
         val cx = (width - 1) / 2f
         val cy = (height - 1) / 2f
-        for (angle in -3..3) {
+        for (angle in -15..15) {
             val radians = angle * (PI.toFloat() / 180f)
             val c = cos(radians)
             val sn = sin(radians)
