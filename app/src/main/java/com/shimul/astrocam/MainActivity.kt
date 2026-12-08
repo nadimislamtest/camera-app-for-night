@@ -198,7 +198,9 @@ private fun AstroCamApp() {
                     editorSettings = EditorSettings(
                         prefs.getFloat("editor_denoise", 0.25f), prefs.getFloat("editor_sharpen", 0.20f),
                         prefs.getFloat("editor_contrast", 1.05f), prefs.getFloat("editor_saturation", 1.08f),
-                        prefs.getFloat("editor_black", 0f), prefs.getFloat("editor_white", 255f)
+                        prefs.getFloat("editor_black", 0f), prefs.getFloat("editor_white", 255f),
+                        prefs.getFloat("editor_radial", 0f), prefs.getFloat("editor_sky", 0f),
+                        prefs.getFloat("curve_shadows", 64f), prefs.getFloat("curve_darks", 128f), prefs.getFloat("curve_lights", 192f)
                     )
                     rawCaptureEnabled = prefs.getBoolean("raw_capture", false)
                     manualEnabled = prefs.getBoolean("manual_sensor", false)
