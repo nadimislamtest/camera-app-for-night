@@ -123,6 +123,11 @@ private fun AstroCamApp() {
     var saveOriginals by remember { mutableStateOf(prefs.getBoolean("originals", false)) }
     var autoEnhance by remember { mutableStateOf(prefs.getBoolean("enhance", true)) }
     var deviceInfo by remember { mutableStateOf("Checking camera capabilities…") }
+    var zoomRatio by remember { mutableFloatStateOf(1f) }
+    var exposureIndex by remember { mutableIntStateOf(0) }
+    var torchEnabled by remember { mutableStateOf(false) }
+    var captureFrames by remember { mutableIntStateOf(prefs.getInt("capture_frames", 12).coerceIn(3, 30)) }
+    var timerSeconds by remember { mutableIntStateOf(prefs.getInt("timer_seconds", 0).coerceIn(0, 10)) }
     fun refreshGallery() {
         scope.launch(Dispatchers.IO) {
             val rows = mutableListOf<Pair<String, Uri>>()
@@ -196,7 +201,21 @@ private fun AstroCamApp() {
                     remaining = remaining,
                     saved = savedUri != null,
                     cameraError = cameraError,
-                    previewReady = { c, cam -> imageCapture = c; camera = cam },
+                    zoomRatio = zoomRatio, maxZoom = camera?.cameraInfo?.zoomState?.value?.maxZoomRatio ?: 1f,
+                    onZoom = { value -> zoomRatio = value; camera?.cameraControl?.setZoomRatio(value) },
+                    exposureIndex = exposureIndex,
+                    minExposure = camera?.cameraInfo?.exposureState?.exposureCompensationRange?.lower ?: 0,
+                    maxExposure = camera?.cameraInfo?.exposureState?.exposureCompensationRange?.upper ?: 0,
+                    onExposure = { value -> exposureIndex = value; camera?.cameraControl?.setExposureCompensationIndex(value) },
+                    torchEnabled = torchEnabled,
+                    onTorch = { torchEnabled = it; camera?.cameraControl?.enableTorch(it) },
+                    captureFrames = captureFrames, onCaptureFrames = { captureFrames = it; prefs.edit().putInt("capture_frames", it).apply() },
+                    timerSeconds = timerSeconds, onTimer = { timerSeconds = it; prefs.edit().putInt("timer_seconds", it).apply() },
+                    previewReady = { c, cam ->
+                        imageCapture = c; camera = cam
+                        zoomRatio = 1f; exposureIndex = cam.cameraInfo.exposureState.exposureCompensationIndex
+                        torchEnabled = false
+                    },
                     onCapture = {
                         val capture = imageCapture
                         if (capture == null) { status = "Camera is not ready yet"; return@CameraPage }
@@ -205,18 +224,18 @@ private fun AstroCamApp() {
                             val files = mutableListOf<File>()
                             val start = System.currentTimeMillis()
                             try {
-                                val frameCount = selectedMode.frames
+                                val frameCount = captureFrames.coerceIn(3, 30)
+                                if (timerSeconds > 0) {
+                                    for (seconds in timerSeconds downTo 1) {
+                                        status = "Self timer: $seconds"
+                                        delay(1000)
+                                    }
+                                }
                                 status = "Preparing capture"
                                 val expState = camera?.cameraInfo?.exposureState
                                 val expRange = expState?.exposureCompensationRange
-                                val desiredComp = when (selectedMode) {
-                                    AstroMode.MOON -> -2
-                                    AstroMode.MILKY_WAY, AstroMode.STAR_FIELD, AstroMode.NIGHTSCAPE -> 1
-                                    AstroMode.STAR_TRAILS -> 0
-                                }
-                                if (expRange != null && desiredComp in expRange) {
-                                    camera?.cameraControl?.setExposureCompensationIndex(desiredComp)
-                                }
+                                val desiredComp = exposureIndex.coerceIn(expRange?.lower ?: 0, expRange?.upper ?: 0)
+                                if (expRange != null) camera?.cameraControl?.setExposureCompensationIndex(desiredComp)
                                 repeat(frameCount) { index ->
                                     val file = File(context.cacheDir, "astro_${System.currentTimeMillis()}_${index}.jpg")
                                     captureToFile(capture, file, executor)
@@ -251,7 +270,8 @@ private fun AstroCamApp() {
                                 status = "Capture failed: ${e.localizedMessage ?: "camera error"}"; remaining = "--:--"
                             } finally {
                                 files.forEach { it.delete() }
-                                camera?.cameraControl?.setExposureCompensationIndex(0)
+                                camera?.cameraControl?.setExposureCompensationIndex(exposureIndex)
+                                camera?.cameraControl?.enableTorch(torchEnabled)
                                 busy = false
                             }
                         }
@@ -281,6 +301,11 @@ private fun CameraPage(
     padding: PaddingValues, hasCamera: Boolean, permissionLauncher: () -> Unit,
     selectedMode: AstroMode, onMode: (AstroMode) -> Unit, busy: Boolean, progress: Float,
     status: String, remaining: String, saved: Boolean, cameraError: String?,
+    zoomRatio: Float, maxZoom: Float, onZoom: (Float) -> Unit,
+    exposureIndex: Int, minExposure: Int, maxExposure: Int, onExposure: (Int) -> Unit,
+    torchEnabled: Boolean, onTorch: (Boolean) -> Unit,
+    captureFrames: Int, onCaptureFrames: (Int) -> Unit,
+    timerSeconds: Int, onTimer: (Int) -> Unit,
     previewReady: (ImageCapture, Camera) -> Unit, onCapture: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -305,6 +330,28 @@ private fun CameraPage(
                 Text(selectedMode.hint, color = Color(0xFFD0D5E5), fontSize = 11.sp)
             }
             if (cameraError != null) Text(cameraError, Modifier.align(Alignment.TopCenter).padding(12.dp), color = Color(0xFFFF9C9C))
+        }
+        Surface(Modifier.fillMaxWidth(), color = Color(0xFF11172A), shape = RoundedCornerShape(18.dp)) {
+            Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("CAMERA CONTROLS", color = Color(0xFF9AA6C4), fontSize = 10.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onZoom(1f); onExposure(0); onTorch(false) }) { Text("Reset") }
+                    TextButton(onClick = { onTorch(!torchEnabled) }) { Icon(if (torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff, null); Text("Torch") }
+                }
+                Text("Zoom  ${"%.1f".format(Locale.US, zoomRatio)}×", color = Color.White, fontSize = 12.sp)
+                Slider(value = zoomRatio.coerceIn(1f, maxZoom.coerceAtLeast(1f)), onValueChange = onZoom, valueRange = 1f..maxZoom.coerceAtLeast(1.01f), enabled = maxZoom > 1.01f)
+                Text("Exposure compensation  $exposureIndex EV steps", color = Color.White, fontSize = 12.sp)
+                Slider(value = exposureIndex.toFloat().coerceIn(minExposure.toFloat(), maxExposure.toFloat()), onValueChange = { onExposure(it.toInt()) }, valueRange = minExposure.toFloat()..maxExposure.coerceAtLeast(minExposure + 1).toFloat(), enabled = maxExposure > minExposure)
+                Text("Frames per stack: $captureFrames", color = Color.White, fontSize = 12.sp)
+                Slider(value = captureFrames.toFloat(), onValueChange = { onCaptureFrames(it.toInt().coerceIn(3, 30)) }, valueRange = 3f..30f, steps = 26)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Self timer", color = Color.White, modifier = Modifier.weight(1f), fontSize = 12.sp)
+                    listOf(0, 3, 5, 10).forEach { seconds ->
+                        FilterChip(selected = timerSeconds == seconds, onClick = { onTimer(seconds) }, label = { Text(if (seconds == 0) "Off" else "${seconds}s") })
+                    }
+                }
+                Text("Zoom and exposure use controls exposed by the active camera. Exposure compensation is not a manual shutter-speed control.", color = Color(0xFF8792AF), fontSize = 10.sp)
+            }
         }
         Text("CAPTURE MODE", color = Color(0xFF9AA6C4), fontSize = 10.sp)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
