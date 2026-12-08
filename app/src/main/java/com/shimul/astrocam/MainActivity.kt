@@ -493,17 +493,47 @@ private fun copyOriginal(context: Context, file: File, name: String) {
 private fun readCameraCapabilities(context: Context): String {
     return runCatching {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val back = manager.cameraIdList.firstOrNull { id ->
-            manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-        } ?: return "No rear camera was reported by Android."
-        val c = manager.getCameraCharacteristics(back)
-        val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
-        val exposure = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
-        val iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
-        val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.joinToString { "%.1f mm".format(it) } ?: "Not reported"
-        val raw = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps
-        "Rear camera detected\nFocal length: $focal\nManual sensor control: ${CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps}\nRAW/DNG capability: $raw\nExposure range: ${exposure?.lower ?: "?"}–${exposure?.upper ?: "?"} ns\nISO range: ${iso?.lower ?: "?"}–${iso?.upper ?: "?"}\n\nActual controls depend on this camera and Android firmware."
-    }.getOrElse { "Camera capability information is unavailable on this device: ${it.localizedMessage}" }
+        val rear = manager.cameraIdList.mapNotNull { id ->
+            runCatching {
+                val c = manager.getCameraCharacteristics(id)
+                if (c.get(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_BACK) return@runCatching null
+                val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.toSet().orEmpty()
+                val exposure = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+                val iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+                val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                    ?.joinToString { "%.1f mm".format(Locale.US, it) } ?: "not reported"
+                val level = when (c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+                    else -> "unknown"
+                }
+                val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                val jpeg = map?.getOutputSizes(android.graphics.ImageFormat.JPEG)?.maxByOrNull { it.width.toLong() * it.height }
+                val raw = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW in caps
+                val manual = CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in caps
+                val focus = c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)
+                val ois = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.isNotEmpty() == true
+                buildString {
+                    append("Camera ID: $id")
+                    append("\nCamera2 level: $level")
+                    append("\nFocal length: $focal")
+                    append("\nManual ISO/shutter: ${if (manual) "SUPPORTED" else "not advertised"}")
+                    append("\nRAW/DNG: ${if (raw) "SUPPORTED" else "not advertised"}")
+                    append("\nExposure range: ${exposure?.let { "${it.lower}–${it.upper} ns" } ?: "not reported"}")
+                    append("\nISO range: ${iso?.let { "${it.lower}–${it.upper}" } ?: "not reported"}")
+                    append("\nMaximum JPEG: ${jpeg?.let { "${it.width}×${it.height}" } ?: "not reported"}")
+                    append("\nMinimum focus distance: ${focus?.let { "%.2f diopters".format(Locale.US, it) } ?: "not reported"}")
+                    append("\nOptical stabilization: ${if (ois) "advertised" else "not advertised"}")
+                }
+            }.getOrNull()
+        }
+        if (rear.isEmpty()) "No rear camera was reported by Android."
+        else "HONOR / ANDROID CAMERA CAPABILITY SCAN\n\n" + rear.joinToString("\n\n──────────────\n\n") +
+            "\n\nOnly features explicitly advertised by each camera are marked supported. RAW and manual controls are separate capabilities; a FULL Camera2 level does not automatically mean RAW is available."
+    }.getOrElse { "Camera capability information is unavailable: ${it.localizedMessage}" }
 }
 
 
