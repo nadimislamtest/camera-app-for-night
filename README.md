@@ -15,10 +15,11 @@ GitHub Actions builds a debug APK on pushes to the default branch. Open **Action
 
 ## On-device processing
 - Translation plus limited rotation registration (search range ±3°) for star-field stacks.
-- Sigma-clipped temporal averaging to reduce transient noise and outliers.
+- Robust temporal averaging to reduce transient noise and outliers.
 - Brightest-pixel RGB composite for Star Trails.
-- Adaptive downsampling and sequential frame decoding to reduce memory pressure.
-- Optional basic color/brightness enhancement.
+- Adaptive aggregate-memory budget based on frame count and sensor resolution.
+- Finishing pass with edge-aware noise reduction, isolated hot-pixel suppression, sharpening, contrast, saturation and black/white-point controls.
+- Image Processing Studio sliders are saved in preferences and included in ZIP backup/restore.
 - JPEG output saved to Pictures/AstroCam.
 
 ## Calibration and storage
@@ -31,7 +32,7 @@ GitHub Actions builds a debug APK on pushes to the default branch. Open **Action
 - RAW burst capture preserves multiple DNG files, but **does not yet perform native DNG/RAW sensor-domain stacking**. The processed stack uses the paired JPEG outputs. A proper RAW stack requires a DNG/RAW decoder and sensor-level calibration pipeline.
 - Dark-frame subtraction is JPEG-domain subtraction, not calibrated RAW dark-current correction.
 - Registration is limited to translation and small rotation; there is no full field-rotation, lens-distortion or perspective correction.
-- No automatic sky/foreground masking, calibrated hot-pixel map, advanced chroma denoise or professional curves/levels editor yet.
+- No automatic sky/foreground segmentation or horizon mask, calibrated sensor hot-pixel map, full RAW-domain calibration, or professional parametric curves editor yet. The finishing controls are a practical JPEG-domain toolset, not a replacement for a desktop RAW editor.
 - CameraX/Camera2 features depend on what the phone firmware exposes to third-party apps. A successful build does not confirm real-device camera behavior; physical HONOR 400 testing is still required.
 - Image quality depends on the selected camera, tripod stability, exposure limits, sky darkness, weather and light pollution. This app cannot create telescope-grade detail.
 
