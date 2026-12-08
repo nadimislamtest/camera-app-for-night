@@ -297,8 +297,7 @@ private fun AstroCamApp() {
                                     status = "Cover the lens completely, capturing dark frame…"
                                     delay(1200)
                                     if (rawAvailable && rawCaptureEnabled) {
-                                        val darkDng = File(context.filesDir, "astro_dark_frame.dng")
-                                        val tempJpeg = File(context.cacheDir, "astro_dark_preview.jpg")
+                                        val darkDng = File(context.filesDir, "astro_dark_frame.dng")                                        val tempJpeg = File(context.cacheDir, "astro_dark_preview.jpg")
                                         captureToRawJpegFiles(cap, darkDng, tempJpeg, executor)
                                         tempJpeg.delete()
                                         prefs.edit().putBoolean("dark_is_raw", true).putInt("dark_iso", manualIso).putLong("dark_exposure_ns", manualExposureNs).apply()
@@ -542,7 +541,7 @@ private fun CameraPage(
     timerSeconds: Int, onTimer: (Int) -> Unit,
     previewReady: (ImageCapture, Camera, Boolean) -> Unit, onCapture: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding).padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("ASTROCAM", color = Color.White, fontSize = 22.sp)
@@ -550,7 +549,7 @@ private fun CameraPage(
             }
             Surface(shape = CircleShape, color = Color(0xFF153B35)) { Text("ON-DEVICE", Modifier.padding(horizontal = 12.dp, vertical = 7.dp), color = Color(0xFF65E4C5), fontSize = 10.sp) }
         }
-        Box(Modifier.fillMaxWidth().weight(1f).defaultMinSize(minHeight = 220.dp)) {
+        Box(Modifier.fillMaxWidth().height(300.dp)) {
             if (hasCamera) {
                 key(rawCaptureEnabled) {
                     CameraPreview(Modifier.fillMaxSize(), rawCaptureEnabled, previewReady)
@@ -581,6 +580,11 @@ private fun CameraPage(
             }
             if (cameraError != null) Text(cameraError, Modifier.align(Alignment.TopCenter).padding(12.dp), color = Color(0xFFFF9C9C))
         }
+        Button(onClick = onCapture, enabled = hasCamera && !busy, modifier = Modifier.fillMaxWidth().height(58.dp), shape = RoundedCornerShape(18.dp)) {
+            Icon(if (busy) Icons.Default.HourglassTop else Icons.Default.CameraAlt, null)
+            Spacer(Modifier.width(8.dp)); Text(if (busy) "PROCESSING…" else "TAKE PHOTO • AUTO STACK")
+        }
+        if (saved) Text("Saved to Photos / AstroCam", color = Color(0xFF65E4C5), fontSize = 12.sp)
         Surface(Modifier.fillMaxWidth(), color = Color(0xFF11172A), shape = RoundedCornerShape(18.dp)) {
             Column(Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -597,8 +601,7 @@ private fun CameraPage(
                     Column(Modifier.weight(1f)) {
                         Text("RAW + JPEG / DNG", color = Color.White, fontSize = 12.sp)
                         Text(if (rawAvailable) "RAW sensor stack: 3–4 full-resolution DNG frames (memory-safe)" else "RAW not reported by active camera", color = Color(0xFF9AA6C4), fontSize = 10.sp)
-                    if (rawAvailable && rawCaptureEnabled) Text("Each DNG is preserved as an original; star alignment and stacking use the paired JPEG frames. Native DNG-domain stacking is not claimed.", color = Color(0xFF8792AF), fontSize = 10.sp)
-                    }
+                    if (rawAvailable && rawCaptureEnabled) Text("Each DNG is preserved as an original; star alignment and stacking use the paired JPEG frames. Native DNG-domain stacking is not claimed.", color = Color(0xFF8792AF), fontSize = 10.sp)                    }
                     Switch(checked = rawCaptureEnabled, onCheckedChange = onRawCapture, enabled = rawAvailable && !busy)
                 }
                 if (manualRanges?.supported == true) {
@@ -664,11 +667,6 @@ private fun CameraPage(
                 LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = Color(0xFF65E4C5), trackColor = Color(0xFF293149))
             }
         }
-        Button(onClick = onCapture, enabled = hasCamera && !busy, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp)) {
-            Icon(if (busy) Icons.Default.HourglassTop else Icons.Default.Camera, null)
-            Spacer(Modifier.width(8.dp)); Text(if (busy) "PROCESSING…" else "CAPTURE & AUTO ENHANCE")
-        }
-        if (saved) Text("Saved to Photos / AstroCam", color = Color(0xFF65E4C5), fontSize = 12.sp)
         Text("Use a tripod and a dark location. Processing quality depends on camera hardware and sky conditions.", color = Color(0xFF8792AF), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp))
     }
 }
@@ -898,7 +896,6 @@ private fun saveBitmap(context: Context, bitmap: Bitmap): Uri {
         ?: error("Could not open image output")
     return uri
 }
-
 private fun copyRawDng(context: Context, file: File, name: String) {
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, name)
