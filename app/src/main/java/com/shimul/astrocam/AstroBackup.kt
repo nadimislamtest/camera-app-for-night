@@ -42,6 +42,7 @@ internal object AstroBackup {
                 .put("white_balance", prefs.getString("white_balance", "AUTO"))
                 .put("dark_iso", prefs.getInt("dark_iso", -1))
                 .put("dark_exposure_ns", prefs.getLong("dark_exposure_ns", -1L))
+                .put("dark_is_raw", prefs.getBoolean("dark_is_raw", false))
             zip.putNextEntry(ZipEntry("settings.json"))
             zip.write(settings.toString(2).toByteArray(Charsets.UTF_8))
             zip.closeEntry()
@@ -49,6 +50,13 @@ internal object AstroBackup {
             if (darkFrame.exists()) {
                 zip.putNextEntry(ZipEntry("calibration/dark_frame.jpg"))
                 darkFrame.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+
+            val darkDng = java.io.File(context.filesDir, "astro_dark_frame.dng")
+            if (darkDng.exists()) {
+                zip.putNextEntry(ZipEntry("calibration/dark_frame.dng"))
+                darkDng.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
 
@@ -120,10 +128,14 @@ internal object AstroBackup {
                             .putString("white_balance", json.optString("white_balance", "AUTO"))
                             .putInt("dark_iso", json.optInt("dark_iso", -1))
                             .putLong("dark_exposure_ns", json.optLong("dark_exposure_ns", -1L))
+                            .putBoolean("dark_is_raw", json.optBoolean("dark_is_raw", false))
                             .apply()
                     }
                     entry.name == "calibration/dark_frame.jpg" -> {
                         java.io.File(context.filesDir, "astro_dark_frame.jpg").outputStream().use { zip.copyTo(it) }
+                    }
+                    entry.name == "calibration/dark_frame.dng" -> {
+                        java.io.File(context.filesDir, "astro_dark_frame.dng").outputStream().use { zip.copyTo(it) }
                     }
                     entry.name.startsWith("photos/") || entry.name.startsWith("originals/") -> {
                         val name = entry.name.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }
