@@ -211,7 +211,7 @@ private fun AstroCamApp() {
                                     status = "Capturing frame ${index + 1} of $frameCount"
                                     if (index < frameCount - 1) delay(selectedMode.gapMs)
                                 }
-                                status = if (selectedMode == AstroMode.STAR_TRAILS) "Compositing star trails" else "Stacking and enhancing"
+                                status = if (selectedMode == AstroMode.STAR_TRAILS) "Compositing bright pixels" else "Blending and enhancing frames"
                                 val bitmap = withContext(Dispatchers.IO) { composeFrames(files, selectedMode, autoEnhance) }
                                 progress = 0.94f
                                 val uri = withContext(Dispatchers.IO) { saveBitmap(context, bitmap) }
@@ -291,8 +291,8 @@ private fun CameraPage(
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(if (busy) status else "Automatic capture & processing", color = Color.White)
-                        Text(if (busy) "Keep your phone steady" else "Capture • Blend • Enhance • Save", color = Color(0xFF9AA6C4), fontSize = 11.sp)
+                        Text(if (busy) status else "Automatic capture & photo blend", color = Color.White)
+                        Text(if (busy) "Keep your phone steady" else "Capture • Multi-frame blend • Enhance • Save", color = Color(0xFF9AA6C4), fontSize = 11.sp)
                     }
                     Text(remaining, color = Color(0xFF65E4C5), fontSize = 20.sp)
                 }
@@ -301,7 +301,7 @@ private fun CameraPage(
         }
         Button(onClick = onCapture, enabled = hasCamera && !busy, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp)) {
             Icon(if (busy) Icons.Default.HourglassTop else Icons.Default.Camera, null)
-            Spacer(Modifier.width(8.dp)); Text(if (busy) "PROCESSING…" else "CAPTURE & AUTO EDIT")
+            Spacer(Modifier.width(8.dp)); Text(if (busy) "PROCESSING…" else "CAPTURE & AUTO ENHANCE")
         }
         if (saved) Text("Saved to Photos / AstroCam", color = Color(0xFF65E4C5), fontSize = 12.sp)
         Text("Use a tripod and a dark location. Processing quality depends on camera hardware and sky conditions.", color = Color(0xFF8792AF), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp))
