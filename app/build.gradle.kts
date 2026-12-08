@@ -5,7 +5,7 @@ plugins {
 }
 android {
     namespace = "com.shimul.astrocam"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.shimul.astrocam"
         minSdk = 26
