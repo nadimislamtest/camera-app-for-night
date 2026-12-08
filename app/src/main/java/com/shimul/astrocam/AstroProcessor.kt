@@ -89,7 +89,7 @@ internal object AstroProcessor {
         }
         val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         result.setPixels(output, 0, width, 0, 0, width, height)
-        return Result(result, shifts.size, shifts)
+        return Result(result, if (trails) 0 else shifts.size, shifts)
     }
 
     private fun trimmedMean(values: IntArray, count: Int): Int {
