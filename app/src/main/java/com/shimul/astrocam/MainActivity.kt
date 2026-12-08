@@ -146,7 +146,8 @@ private fun AstroCamApp() {
         skyProtection = prefs.getFloat("editor_sky", 0f),
         curveShadows = prefs.getFloat("curve_shadows", 64f),
         curveDarks = prefs.getFloat("curve_darks", 128f),
-        curveLights = prefs.getFloat("curve_lights", 192f)
+        curveLights = prefs.getFloat("curve_lights", 192f),
+        curveHighlights = prefs.getFloat("curve_highlights", 240f)
     )) }
     var deviceInfo by remember { mutableStateOf("Checking camera capabilities…") }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
@@ -200,7 +201,8 @@ private fun AstroCamApp() {
                         prefs.getFloat("editor_contrast", 1.05f), prefs.getFloat("editor_saturation", 1.08f),
                         prefs.getFloat("editor_black", 0f), prefs.getFloat("editor_white", 255f),
                         prefs.getFloat("editor_radial", 0f), prefs.getFloat("editor_sky", 0f),
-                        prefs.getFloat("curve_shadows", 64f), prefs.getFloat("curve_darks", 128f), prefs.getFloat("curve_lights", 192f)
+                        prefs.getFloat("curve_shadows", 64f), prefs.getFloat("curve_darks", 128f), prefs.getFloat("curve_lights", 192f),
+                        prefs.getFloat("curve_highlights", 240f)
                     )
                     rawCaptureEnabled = prefs.getBoolean("raw_capture", false)
                     manualEnabled = prefs.getBoolean("manual_sensor", false)
@@ -503,7 +505,8 @@ private fun AstroCamApp() {
                             .putFloat("editor_contrast", value.contrast).putFloat("editor_saturation", value.saturation)
                             .putFloat("editor_black", value.blackPoint).putFloat("editor_white", value.whitePoint)
                             .putFloat("editor_radial", value.radialDistortion).putFloat("editor_sky", value.skyProtection)
-                            .putFloat("curve_shadows", value.curveShadows).putFloat("curve_darks", value.curveDarks).putFloat("curve_lights", value.curveLights).apply()
+                            .putFloat("curve_shadows", value.curveShadows).putFloat("curve_darks", value.curveDarks).putFloat("curve_lights", value.curveLights)
+                            .putFloat("curve_highlights", value.curveHighlights).apply()
                     },
                     status = status, onBackup = { backupLauncher.launch("AstroCam_Full_Backup.zip") },
                     onRestore = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
@@ -770,7 +773,8 @@ private fun SettingsPage(
         Text("TONE CURVE • RGB CHANNELS LINKED", color = Color(0xFF9AA6C4), fontSize = 10.sp)
         EditorSlider("Shadow curve point", editorSettings.curveShadows, 0f..100f) { onEditorSettings(editorSettings.copy(curveShadows = it)) }
         EditorSlider("Dark-tone curve point", editorSettings.curveDarks, 40f..170f) { onEditorSettings(editorSettings.copy(curveDarks = it)) }
-        EditorSlider("Highlight curve point", editorSettings.curveLights, 120f..255f) { onEditorSettings(editorSettings.copy(curveLights = it)) }
+        EditorSlider("Mid-highlight curve point", editorSettings.curveLights, 120f..255f) { onEditorSettings(editorSettings.copy(curveLights = it)) }
+        EditorSlider("Highlight curve point", editorSettings.curveHighlights, 180f..255f) { onEditorSettings(editorSettings.copy(curveHighlights = it)) }
         Text("OPTICAL & SKY TOOLS", color = Color(0xFF9AA6C4), fontSize = 10.sp)
         EditorSlider("Radial lens correction", editorSettings.radialDistortion, -0.25f..0.25f) { onEditorSettings(editorSettings.copy(radialDistortion = it)) }
         EditorSlider("Sky-only noise protection", editorSettings.skyProtection, 0f..1f) { onEditorSettings(editorSettings.copy(skyProtection = it)) }
