@@ -22,7 +22,7 @@ internal object AstroImageEditor {
         val height = source.height
         val input = IntArray(width * height)
         source.getPixels(input, 0, width, 0, 0, width, height)
-        val output = IntArray(input.size)
+        val output = IntArray(input.size)\n        val skyMask = if (settings.skyProtection > 0f) AstroAdvancedProcessor.skyMask(source) else null
         val denoise = settings.denoise.coerceIn(0f, 1f)
         val sharpen = settings.sharpening.coerceIn(0f, 1f)
         val contrast = settings.contrast.coerceIn(0.5f, 1.8f)
@@ -51,7 +51,7 @@ internal object AstroImageEditor {
             val avgB = if (neighbors > 0) nb / neighbors else b0.toFloat()
             // Preserve local luminance while reducing chroma noise; avoid blurring sharp star edges.
             val edgeWeight = (abs(centerY - avgY) / 48f).coerceIn(0f, 1f)
-            val smooth = denoise * (1f - edgeWeight)
+            val skyWeight = skyMask?.get(i) ?: 0f\n            val smooth = denoise * (1f - edgeWeight) * (1f + skyWeight * settings.skyProtection.coerceIn(0f,1f))
             var r = r0 + (avgR - r0) * smooth
             var g = g0 + (avgG - g0) * smooth
             var b = b0 + (avgB - b0) * smooth
@@ -76,8 +76,17 @@ internal object AstroImageEditor {
             }
             output[i] = (0xFF shl 24) or (tone(r) shl 16) or (tone(g) shl 8) or tone(b)
         }
-        return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+        val rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
             it.setPixels(output, 0, width, 0, 0, width, height)
         }
+        val curve = AstroAdvancedProcessor.curveLut(settings.curveShadows, settings.curveDarks, settings.curveLights, 255f)
+        val curved = AstroAdvancedProcessor.applyCurve(rendered, curve, curve, curve)
+        rendered.recycle()
+        if (kotlin.math.abs(settings.radialDistortion) > 0.0001f) {
+            val corrected = AstroAdvancedProcessor.correctRadialDistortion(curved, settings.radialDistortion)
+            if (corrected !== curved) curved.recycle()
+            return corrected
+        }
+        return curved
     }
 }
