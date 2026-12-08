@@ -72,7 +72,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executor
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -803,10 +802,9 @@ private suspend fun captureToRawJpegFiles(capture: ImageCapture, rawFile: File, 
     suspendCancellableCoroutine<Unit> { cont ->
         val rawOptions = ImageCapture.OutputFileOptions.Builder(rawFile).build()
         val jpegOptions = ImageCapture.OutputFileOptions.Builder(jpegFile).build()
-        val successes = AtomicInteger(0)
         capture.takePicture(rawOptions, jpegOptions, executor, object : ImageCapture.OnImageSavedCallback {
             override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                if (successes.incrementAndGet() == 2 && cont.isActive) cont.resume(Unit)
+                if (cont.isActive) cont.resume(Unit)
             }
             override fun onError(exception: ImageCaptureException) {
                 if (cont.isActive) cont.resumeWithException(exception)
