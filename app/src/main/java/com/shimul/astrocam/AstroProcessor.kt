@@ -13,20 +13,26 @@ internal object AstroProcessor {
     data class Result(val bitmap: Bitmap, val alignedFrames: Int, val shifts: List<Pair<Int, Int>>)
 
     fun process(files: List<File>, mode: String, enhance: Boolean): Result {
-        val bitmaps = files.mapNotNull { file ->
-            BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
-                inSampleSize = 8
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(files.first().absolutePath, bounds)
+        val sourcePixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+        // Preserve useful detail on standard 12 MP JPEGs; bound 200 MP modes to avoid OOM.
+        val sampleSize = if (sourcePixels > 50_000_000L) 8 else 2
+        var width = 0
+        var height = 0
+        val pixels = mutableListOf<IntArray>()
+        files.forEach { file ->
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
                 inPreferredConfig = Bitmap.Config.ARGB_8888
-            })
+            }) ?: return@forEach
+            if (width == 0) { width = bitmap.width; height = bitmap.height }
+            if (bitmap.width == width && bitmap.height == height) {
+                pixels += IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+            }
+            bitmap.recycle()
         }
-        require(bitmaps.isNotEmpty()) { "No readable frames were captured" }
-        val width = bitmaps.first().width
-        val height = bitmaps.first().height
-        val compatible = bitmaps.filter { it.width == width && it.height == height }
-        require(compatible.isNotEmpty()) { "Captured frames have incompatible sizes" }
-        val pixels = compatible.map { bitmap ->
-            IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
-        }
+        require(pixels.isNotEmpty()) { "No readable frames were captured" }
         val reference = pixels.first()
         val trails = mode == "STAR_TRAILS"
         val refHigh = if (trails) null else highPass(reference, width, height)
