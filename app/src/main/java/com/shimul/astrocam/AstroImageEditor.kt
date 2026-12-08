@@ -18,7 +18,8 @@ internal data class EditorSettings(
     val skyProtection: Float = 0f,
     val curveShadows: Float = 64f,
     val curveDarks: Float = 128f,
-    val curveLights: Float = 192f
+    val curveLights: Float = 192f,
+    val curveHighlights: Float = 240f
 )
 
 internal object AstroImageEditor {
@@ -86,7 +87,7 @@ internal object AstroImageEditor {
         val rendered = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
             it.setPixels(output, 0, width, 0, 0, width, height)
         }
-        val curve = AstroAdvancedProcessor.curveLut(settings.curveShadows, settings.curveDarks, settings.curveLights, 255f)
+        val curve = AstroAdvancedProcessor.curveLut(settings.curveShadows, settings.curveDarks, settings.curveLights, settings.curveHighlights)
         val curved = AstroAdvancedProcessor.applyCurve(rendered, curve, curve, curve)
         rendered.recycle()
         if (kotlin.math.abs(settings.radialDistortion) > 0.0001f) {
