@@ -338,7 +338,7 @@ private fun GalleryPage(padding: PaddingValues, photos: List<Pair<String, Uri>>,
             Column(Modifier.weight(1f)) { Text("Your Astro Gallery", color = Color.White, fontSize = 22.sp); Text("${photos.size} saved images", color = Color(0xFF9AA6C4), fontSize = 12.sp) }
             IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, null, tint = Color.White) }
         }
-        if (photos.isEmpty()) {
+        if (photos.isEmpty() && sessions.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.NightsStay, null, tint = Color(0xFF9B8CFF), modifier = Modifier.size(48.dp))
