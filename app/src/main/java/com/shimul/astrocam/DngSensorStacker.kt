@@ -17,22 +17,55 @@ internal object DngSensorStacker {
         val dark=darkFile?.takeIf { it.exists() }?.let(::parse)
         require(dark==null || (dark.width==first.width && dark.height==first.height && dark.bits==first.bits && dark.cfa.contentEquals(first.cfa))) { "Dark DNG does not match the light frames" }
         val count=frames.size; val raw=IntArray(first.pixels.size); val maxValue=(1 shl first.bits)-1
+        val shifts=frames.mapIndexed { index, frame -> if(index==0) 0 to 0 else estimateShift(first.pixels,frame.pixels,first.width,first.height) }
         for(i in raw.indices) {
-            val values=IntArray(count)
+            val x=i%first.width; val y=i/first.width
+            val values=IntArray(count); var valid=0
             for(f in frames.indices) {
-                val frame=frames[f]
-                val darkValue=dark?.pixels?.get(i)?.minus(dark.black)?.coerceAtLeast(0) ?: 0
-                values[f]=(frame.pixels[i]-frame.black-darkValue).coerceAtLeast(0)
+                val frame=frames[f]; val sx=x+shifts[f].first; val sy=y+shifts[f].second
+                if(sx !in 0 until first.width || sy !in 0 until first.height) continue
+                val sourceIndex=sy*first.width+sx
+                val darkValue=dark?.pixels?.get(sourceIndex)?.minus(dark.black)?.coerceAtLeast(0) ?: 0
+                values[valid++]=(frame.pixels[sourceIndex]-frame.black-darkValue).coerceAtLeast(0)
             }
-            values.sort()
-            val start=if(count>=5) 1 else 0; val end=if(count>=5) count-1 else count
+            if(valid==0) { raw[i]=0; continue }
+            values.sort(0,valid)
+            val start=if(valid>=5) 1 else 0; val end=if(valid>=5) valid-1 else valid
             var sum=0L; for(j in start until end) sum+=values[j]
             raw[i]=(sum/(end-start).coerceAtLeast(1)).toInt().coerceIn(0,maxValue)
         }
         return demosaic(raw,first.width,first.height,first.bits,first.white-first.black,first.cfa)
     }
 
-    private fun parse(file:File):RawFrame {
+
+    /** Translation registration in the CFA plane; offsets are even to preserve Bayer phase. */
+    private fun estimateShift(reference:IntArray, source:IntArray, w:Int, h:Int):Pair<Int,Int> {
+        val radius=12; val step=12
+        var bestX=0; var bestY=0; var best=Double.NEGATIVE_INFINITY
+        val cx=w/2; val cy=h/2
+        for(dy in -radius..radius step 2) for(dx in -radius..radius step 2) {
+            var dot=0.0; var aa=0.0; var bb=0.0
+            var y=maxOf(20,cy-h/3)
+            while(y<minOf(h-20,cy+h/3)) {
+                var x=maxOf(20,cx-w/3)
+                while(x<minOf(w-20,cx+w/3)) {
+                    val ri=y*w+x; val sx=x+dx; val sy=y+dy
+                    if(sx in 1 until w-1 && sy in 1 until h-1) {
+                        val a=(reference[ri].toFloat()-(reference[ri-1]+reference[ri+1]+reference[ri-w]+reference[ri+w])/4f)
+                        val si=sy*w+sx
+                        val b=(source[si].toFloat()-(source[si-1]+source[si+1]+source[si-w]+source[si+w])/4f)
+                        dot+=a*b; aa+=a*a; bb+=b*b
+                    }
+                    x+=step
+                }
+                y+=step
+            }
+            val score=if(aa>0 && bb>0) dot/kotlin.math.sqrt(aa*bb) else Double.NEGATIVE_INFINITY
+            if(score>best){best=score;bestX=dx;bestY=dy}
+        }
+        return bestX to bestY
+    }
+\n    private fun parse(file:File):RawFrame {
         val bytes=file.readBytes()
         require(bytes.size>=16) { "Invalid DNG file" }
         val order=when {
