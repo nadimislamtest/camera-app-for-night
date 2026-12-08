@@ -286,10 +286,19 @@ private fun AstroCamApp() {
                                 try {
                                     status = "Cover the lens completely, capturing dark frame…"
                                     delay(1200)
-                                    val dark = File(context.filesDir, "astro_dark_frame.jpg")
-                                    captureToFile(cap, dark, executor)
-                                    prefs.edit().putInt("dark_iso", manualIso).putLong("dark_exposure_ns", manualExposureNs).apply()
-                                    status = "Dark frame saved for ISO $manualIso • ${formatExposure(manualExposureNs)}"
+                                    if (rawAvailable && rawCaptureEnabled) {
+                                        val darkDng = File(context.filesDir, "astro_dark_frame.dng")
+                                        val tempJpeg = File(context.cacheDir, "astro_dark_preview.jpg")
+                                        captureToRawJpegFiles(cap, darkDng, tempJpeg, executor)
+                                        tempJpeg.delete()
+                                        prefs.edit().putBoolean("dark_is_raw", true).putInt("dark_iso", manualIso).putLong("dark_exposure_ns", manualExposureNs).apply()
+                                        status = "RAW dark frame saved for sensor calibration"
+                                    } else {
+                                        val dark = File(context.filesDir, "astro_dark_frame.jpg")
+                                        captureToFile(cap, dark, executor)
+                                        prefs.edit().putBoolean("dark_is_raw", false).putInt("dark_iso", manualIso).putLong("dark_exposure_ns", manualExposureNs).apply()
+                                        status = "JPEG dark frame saved"
+                                    }
                                 } catch (e: Exception) {
                                     status = "Dark frame failed: ${e.localizedMessage}"
                                 } finally {
@@ -369,6 +378,7 @@ private fun AstroCamApp() {
                         busy = true; progress = 0f; savedUri = null
                         scope.launch {
                             val files = mutableListOf<File>()
+                            val rawFiles = mutableListOf<File>()
                             val start = System.currentTimeMillis()
                             try {
                                 val frameCount = if (rawCaptureEnabled && rawAvailable) captureFrames.coerceIn(3, 10) else captureFrames.coerceIn(3, 30)
@@ -390,7 +400,7 @@ private fun AstroCamApp() {
                                         val rawFile = File(context.cacheDir, "astro_${stamp}_${index}.dng")
                                         captureToRawJpegFiles(capture, rawFile, file, executor)
                                         withContext(Dispatchers.IO) { copyRawDng(context, rawFile, "AstroCam_RAW_${stamp}.dng") }
-                                        rawFile.delete()
+                                        rawFiles.add(rawFile)
                                     } else {
                                         captureToFile(capture, file, executor)
                                     }
@@ -410,8 +420,17 @@ private fun AstroCamApp() {
                                         prefs.getInt("dark_iso", -1) == manualIso &&
                                         prefs.getLong("dark_exposure_ns", -1L) == manualExposureNs
                                 }
-                                val processed = withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance, usableDark) }
-                                val stackedBitmap = processed.bitmap
+                                val rawDark = File(context.filesDir, "astro_dark_frame.dng").takeIf {
+                                    rawCaptureEnabled && rawAvailable && prefs.getBoolean("dark_is_raw", false) &&
+                                        prefs.getInt("dark_iso", -1) == manualIso &&
+                                        prefs.getLong("dark_exposure_ns", -1L) == manualExposureNs
+                                }
+                                val stackedBitmap = if (rawCaptureEnabled && rawAvailable && rawFiles.size >= 2) {
+                                    status = "Developing and stacking Bayer sensor data from DNG frames"
+                                    withContext(Dispatchers.IO) { DngSensorStacker.stack(rawFiles, rawDark) }
+                                } else {
+                                    withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance, usableDark).bitmap }
+                                }
                                 progress = 0.90f
                                 status = "Applying denoise, hot-pixel cleanup, levels and detail tuning"
                                 val bitmap = withContext(Dispatchers.Default) { AstroImageEditor.apply(stackedBitmap, editorSettings) }
@@ -435,6 +454,7 @@ private fun AstroCamApp() {
                                 status = "Capture failed: ${e.localizedMessage ?: "camera error"}"; remaining = "--:--"
                             } finally {
                                 files.forEach { it.delete() }
+                                rawFiles.forEach { it.delete() }
                                 camera?.cameraControl?.setExposureCompensationIndex(exposureIndex)
                                 camera?.cameraControl?.enableTorch(torchEnabled)
                                 busy = false
