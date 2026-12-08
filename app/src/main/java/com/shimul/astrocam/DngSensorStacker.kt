@@ -73,48 +73,74 @@ internal object DngSensorStacker {
     }
 
     /** Coarse star-pattern registration. Even-pixel sampling preserves Bayer phase. */
+    /** Full-field star registration: coarse 360-degree search followed by local refinement.
+     * Sampling is sparse and translation candidates preserve the 2x2 Bayer phase. */
     private fun estimateTransform(reference: IntArray, source: IntArray, w: Int, h: Int): Transform {
-        val radius = 8
-        val sampleStep = 24
         val cx = w / 2f
         val cy = h / 2f
+        val sampleStep = maxOf(24, min(w, h) / 90)
         var best = Transform(0, 0, 0f)
         var bestScore = Double.NEGATIVE_INFINITY
-        for (angle in -10..10 step 2) {
+
+        fun scoreCandidate(angle: Int, dx: Int, dy: Int): Double {
             val rad = Math.toRadians(angle.toDouble())
             val cs = kotlin.math.cos(rad).toFloat()
             val sn = kotlin.math.sin(rad).toFloat()
-            for (dy in -radius..radius step 4) for (dx in -radius..radius step 4) {
-                var dot = 0.0
-                var aa = 0.0
-                var bb = 0.0
-                var y = maxOf(24, h / 6)
-                while (y < minOf(h - 24, h * 5 / 6)) {
-                    var x = maxOf(24, w / 6)
-                    while (x < minOf(w - 24, w * 5 / 6)) {
-                        val sx0 = (cs * (x - cx) - sn * (y - cy) + cx + dx).toInt()
-                        val sy0 = (sn * (x - cx) + cs * (y - cy) + cy + dy).toInt()
-                        var sx = sx0
-                        var sy = sy0
-                        if ((sx and 1) != (x and 1)) sx += if (sx < x) 1 else -1
-                        if ((sy and 1) != (y and 1)) sy += if (sy < y) 1 else -1
-                        if (sx in 1 until w - 1 && sy in 1 until h - 1) {
-                            val ri = y * w + x
-                            val si = sy * w + sx
-                            val a = reference[ri].toDouble() - (reference[ri - 1] + reference[ri + 1] + reference[ri - w] + reference[ri + w]) / 4.0
-                            val b = source[si].toDouble() - (source[si - 1] + source[si + 1] + source[si - w] + source[si + w]) / 4.0
-                            dot += a * b
-                            aa += a * a
-                            bb += b * b
-                        }
-                        x += sampleStep
+            var dot = 0.0
+            var aa = 0.0
+            var bb = 0.0
+            var y = maxOf(24, h / 6)
+            while (y < minOf(h - 24, h * 5 / 6)) {
+                var x = maxOf(24, w / 6)
+                while (x < minOf(w - 24, w * 5 / 6)) {
+                    val sx0 = (cs * (x - cx) - sn * (y - cy) + cx + dx).toInt()
+                    val sy0 = (sn * (x - cx) + cs * (y - cy) + cy + dy).toInt()
+                    var sx = sx0
+                    var sy = sy0
+                    if ((sx and 1) != (x and 1)) sx += if (sx < x) 1 else -1
+                    if ((sy and 1) != (y and 1)) sy += if (sy < y) 1 else -1
+                    if (sx in 1 until w - 1 && sy in 1 until h - 1) {
+                        val ri = y * w + x
+                        val si = sy * w + sx
+                        val a = reference[ri].toDouble() -
+                            (reference[ri - 1] + reference[ri + 1] + reference[ri - w] + reference[ri + w]) / 4.0
+                        val b = source[si].toDouble() -
+                            (source[si - 1] + source[si + 1] + source[si - w] + source[si + w]) / 4.0
+                        dot += a * b
+                        aa += a * a
+                        bb += b * b
                     }
-                    y += sampleStep
+                    x += sampleStep
                 }
-                val score = if (aa > 0 && bb > 0) dot / kotlin.math.sqrt(aa * bb) else Double.NEGATIVE_INFINITY
+                y += sampleStep
+            }
+            return if (aa > 0.0 && bb > 0.0) dot / kotlin.math.sqrt(aa * bb) else Double.NEGATIVE_INFINITY
+        }
+
+        // Search the complete field rotation instead of the former +/-10 degree window.
+        for (angle in -180..180 step 8) {
+            for (dy in -8..8 step 4) for (dx in -8..8 step 4) {
+                val score = scoreCandidate(angle, dx, dy)
                 if (score > bestScore) {
                     bestScore = score
                     best = Transform(dx, dy, angle.toFloat())
+                }
+            }
+        }
+
+        // Refine angle and translation around the best global candidate.
+        val coarseAngle = best.angle.toInt()
+        val coarseDx = best.dx
+        val coarseDy = best.dy
+        for (angle in (coarseAngle - 8)..(coarseAngle + 8) step 2) {
+            val normalizedAngle = ((angle + 180) % 360 + 360) % 360 - 180
+            for (dy in (coarseDy - 4)..(coarseDy + 4) step 2) {
+                for (dx in (coarseDx - 4)..(coarseDx + 4) step 2) {
+                    val score = scoreCandidate(normalizedAngle, dx, dy)
+                    if (score > bestScore) {
+                        bestScore = score
+                        best = Transform(dx, dy, normalizedAngle.toFloat())
+                    }
                 }
             }
         }
