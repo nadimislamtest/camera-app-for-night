@@ -188,10 +188,10 @@ internal object AstroProcessor {
     private fun estimateAlignment(reference: FloatArray, source: FloatArray, width: Int, height: Int): Alignment {
         var best = Alignment(0, 0, 0f)
         var bestScore = Double.NEGATIVE_INFINITY
-        val radius = 4
+        val radius = 6
         val cx = (width - 1) / 2f
         val cy = (height - 1) / 2f
-        for (angle in -2..2) {
+        for (angle in -3..3) {
             val radians = angle * (PI.toFloat() / 180f)
             val c = cos(radians)
             val sn = sin(radians)
