@@ -167,9 +167,17 @@ private fun AstroCamApp() {
         ) { padding ->
             when (page) {
                 AppPage.CAMERA -> CameraPage(
-                    padding, hasCamera, permissionLauncher = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                    selectedMode, onMode = { selectedMode = it; prefs.edit().putString("mode", it.name).apply() },
-                    busy, progress, status, remaining, savedUri != null, cameraError,
+                    padding = padding,
+                    hasCamera = hasCamera,
+                    permissionLauncher = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                    selectedMode = selectedMode,
+                    onMode = { selectedMode = it; prefs.edit().putString("mode", it.name).apply() },
+                    busy = busy,
+                    progress = progress,
+                    status = status,
+                    remaining = remaining,
+                    saved = savedUri != null,
+                    cameraError = cameraError,
                     previewReady = { c, cam -> imageCapture = c; camera = cam },
                     onCapture = {
                         val capture = imageCapture
