@@ -123,6 +123,22 @@ private fun AstroCamApp() {
     var saveOriginals by remember { mutableStateOf(prefs.getBoolean("originals", false)) }
     var autoEnhance by remember { mutableStateOf(prefs.getBoolean("enhance", true)) }
     var deviceInfo by remember { mutableStateOf("Checking camera capabilities…") }
+    fun refreshGallery() {
+        scope.launch(Dispatchers.IO) {
+            val rows = mutableListOf<Pair<String, Uri>>()
+            val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
+            val selection = "${MediaStore.Images.Media.RELATIVE_PATH}=?"
+            val args = arrayOf("Pictures/AstroCam/")
+            context.contentResolver.query(collection, projection, if (Build.VERSION.SDK_INT >= 29) selection else null, if (Build.VERSION.SDK_INT >= 29) args else null, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
+                val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val nameCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                while (c.moveToNext()) rows.add(c.getString(nameCol) to Uri.withAppendedPath(collection, c.getLong(idCol).toString()))
+            }
+            withContext(Dispatchers.Main) { gallery = rows }
+        }
+    }
+
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) scope.launch {
             runCatching { withContext(Dispatchers.IO) { AstroBackup.export(context, uri, prefs) } }
@@ -139,28 +155,14 @@ private fun AstroCamApp() {
                     saveOriginals = prefs.getBoolean("originals", false)
                     autoEnhance = prefs.getBoolean("enhance", true)
                     sessions = sessionsFromJson(prefs.getString("sessions", "[]"))
-                    status = "Restore complete: \$count photos restored"
+                    status = "Restore complete: $count photos restored"
                     refreshGallery()
                 }
                 .onFailure { status = "Restore failed: ${it.localizedMessage}" }
         }
     }
 
-    fun refreshGallery() {
-        scope.launch(Dispatchers.IO) {
-            val rows = mutableListOf<Pair<String, Uri>>()
-            val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-            val projection = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME)
-            val selection = "${MediaStore.Images.Media.RELATIVE_PATH}=?"
-            val args = arrayOf("Pictures/AstroCam/")
-            context.contentResolver.query(collection, projection, if (Build.VERSION.SDK_INT >= 29) selection else null, if (Build.VERSION.SDK_INT >= 29) args else null, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
-                val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val nameCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                while (c.moveToNext()) rows.add(c.getString(nameCol) to Uri.withAppendedPath(collection, c.getLong(idCol).toString()))
-            }
-            withContext(Dispatchers.Main) { gallery = rows }
-        }
-    }
+
 
     LaunchedEffect(Unit) {
         refreshGallery()
