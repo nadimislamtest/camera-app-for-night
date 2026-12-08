@@ -28,6 +28,12 @@ internal object AstroBackup {
                 .put("editor_saturation", prefs.getFloat("editor_saturation", 1.08f))
                 .put("editor_black", prefs.getFloat("editor_black", 0f))
                 .put("editor_white", prefs.getFloat("editor_white", 255f))
+                .put("editor_radial", prefs.getFloat("editor_radial", 0f))
+                .put("editor_sky", prefs.getFloat("editor_sky", 0f))
+                .put("curve_shadows", prefs.getFloat("curve_shadows", 64f))
+                .put("curve_darks", prefs.getFloat("curve_darks", 128f))
+                .put("curve_lights", prefs.getFloat("curve_lights", 192f))
+                .put("curve_highlights", prefs.getFloat("curve_highlights", 240f))
                 .put("sessions", prefs.getString("sessions", "[]"))
                 .put("raw_capture", prefs.getBoolean("raw_capture", false))
                 .put("manual_sensor", prefs.getBoolean("manual_sensor", false))
@@ -37,6 +43,7 @@ internal object AstroBackup {
                 .put("white_balance", prefs.getString("white_balance", "AUTO"))
                 .put("dark_iso", prefs.getInt("dark_iso", -1))
                 .put("dark_exposure_ns", prefs.getLong("dark_exposure_ns", -1L))
+                .put("dark_is_raw", prefs.getBoolean("dark_is_raw", false))
             zip.putNextEntry(ZipEntry("settings.json"))
             zip.write(settings.toString(2).toByteArray(Charsets.UTF_8))
             zip.closeEntry()
@@ -44,6 +51,13 @@ internal object AstroBackup {
             if (darkFrame.exists()) {
                 zip.putNextEntry(ZipEntry("calibration/dark_frame.jpg"))
                 darkFrame.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+
+            val darkDng = java.io.File(context.filesDir, "astro_dark_frame.dng")
+            if (darkDng.exists()) {
+                zip.putNextEntry(ZipEntry("calibration/dark_frame.dng"))
+                darkDng.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
             }
 
@@ -101,6 +115,12 @@ internal object AstroBackup {
                             .putFloat("editor_saturation", json.optDouble("editor_saturation", 1.08).toFloat())
                             .putFloat("editor_black", json.optDouble("editor_black", 0.0).toFloat())
                             .putFloat("editor_white", json.optDouble("editor_white", 255.0).toFloat())
+                            .putFloat("editor_radial", json.optDouble("editor_radial", 0.0).toFloat())
+                            .putFloat("editor_sky", json.optDouble("editor_sky", 0.0).toFloat())
+                            .putFloat("curve_shadows", json.optDouble("curve_shadows", 64.0).toFloat())
+                            .putFloat("curve_darks", json.optDouble("curve_darks", 128.0).toFloat())
+                            .putFloat("curve_lights", json.optDouble("curve_lights", 192.0).toFloat())
+                            .putFloat("curve_highlights", json.optDouble("curve_highlights", 240.0).toFloat())
                             .putString("sessions", json.optString("sessions", "[]"))
                             .putBoolean("raw_capture", json.optBoolean("raw_capture", false))
                             .putBoolean("manual_sensor", json.optBoolean("manual_sensor", false))
@@ -110,10 +130,14 @@ internal object AstroBackup {
                             .putString("white_balance", json.optString("white_balance", "AUTO"))
                             .putInt("dark_iso", json.optInt("dark_iso", -1))
                             .putLong("dark_exposure_ns", json.optLong("dark_exposure_ns", -1L))
+                            .putBoolean("dark_is_raw", json.optBoolean("dark_is_raw", false))
                             .apply()
                     }
                     entry.name == "calibration/dark_frame.jpg" -> {
                         java.io.File(context.filesDir, "astro_dark_frame.jpg").outputStream().use { zip.copyTo(it) }
+                    }
+                    entry.name == "calibration/dark_frame.dng" -> {
+                        java.io.File(context.filesDir, "astro_dark_frame.dng").outputStream().use { zip.copyTo(it) }
                     }
                     entry.name.startsWith("photos/") || entry.name.startsWith("originals/") -> {
                         val name = entry.name.substringAfterLast('/').filter { it.isLetterOrDigit() || it in "._-" }

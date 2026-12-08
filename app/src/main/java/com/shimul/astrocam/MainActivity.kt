@@ -134,13 +134,20 @@ private fun AstroCamApp() {
     var darkTheme by remember { mutableStateOf(prefs.getBoolean("amoled", true)) }
     var saveOriginals by remember { mutableStateOf(prefs.getBoolean("originals", false)) }
     var autoEnhance by remember { mutableStateOf(prefs.getBoolean("enhance", true)) }
+    var lastHistogram by remember { mutableStateOf<AstroAdvancedProcessor.Histogram?>(null) }
     var editorSettings by remember { mutableStateOf(EditorSettings(
         denoise = prefs.getFloat("editor_denoise", 0.25f),
         sharpening = prefs.getFloat("editor_sharpen", 0.20f),
         contrast = prefs.getFloat("editor_contrast", 1.05f),
         saturation = prefs.getFloat("editor_saturation", 1.08f),
         blackPoint = prefs.getFloat("editor_black", 0f),
-        whitePoint = prefs.getFloat("editor_white", 255f)
+        whitePoint = prefs.getFloat("editor_white", 255f),
+        radialDistortion = prefs.getFloat("editor_radial", 0f),
+        skyProtection = prefs.getFloat("editor_sky", 0f),
+        curveShadows = prefs.getFloat("curve_shadows", 64f),
+        curveDarks = prefs.getFloat("curve_darks", 128f),
+        curveLights = prefs.getFloat("curve_lights", 192f),
+        curveHighlights = prefs.getFloat("curve_highlights", 240f)
     )) }
     var deviceInfo by remember { mutableStateOf("Checking camera capabilities…") }
     var zoomRatio by remember { mutableFloatStateOf(1f) }
@@ -192,7 +199,10 @@ private fun AstroCamApp() {
                     editorSettings = EditorSettings(
                         prefs.getFloat("editor_denoise", 0.25f), prefs.getFloat("editor_sharpen", 0.20f),
                         prefs.getFloat("editor_contrast", 1.05f), prefs.getFloat("editor_saturation", 1.08f),
-                        prefs.getFloat("editor_black", 0f), prefs.getFloat("editor_white", 255f)
+                        prefs.getFloat("editor_black", 0f), prefs.getFloat("editor_white", 255f),
+                        prefs.getFloat("editor_radial", 0f), prefs.getFloat("editor_sky", 0f),
+                        prefs.getFloat("curve_shadows", 64f), prefs.getFloat("curve_darks", 128f), prefs.getFloat("curve_lights", 192f),
+                        prefs.getFloat("curve_highlights", 240f)
                     )
                     rawCaptureEnabled = prefs.getBoolean("raw_capture", false)
                     manualEnabled = prefs.getBoolean("manual_sensor", false)
@@ -286,10 +296,19 @@ private fun AstroCamApp() {
                                 try {
                                     status = "Cover the lens completely, capturing dark frame…"
                                     delay(1200)
-                                    val dark = File(context.filesDir, "astro_dark_frame.jpg")
-                                    captureToFile(cap, dark, executor)
-                                    prefs.edit().putInt("dark_iso", manualIso).putLong("dark_exposure_ns", manualExposureNs).apply()
-                                    status = "Dark frame saved for ISO $manualIso • ${formatExposure(manualExposureNs)}"
+                                    if (rawAvailable && rawCaptureEnabled) {
+                                        val darkDng = File(context.filesDir, "astro_dark_frame.dng")
+                                        val tempJpeg = File(context.cacheDir, "astro_dark_preview.jpg")
+                                        captureToRawJpegFiles(cap, darkDng, tempJpeg, executor)
+                                        tempJpeg.delete()
+                                        prefs.edit().putBoolean("dark_is_raw", true).putInt("dark_iso", manualIso).putLong("dark_exposure_ns", manualExposureNs).apply()
+                                        status = "RAW dark frame saved for sensor calibration"
+                                    } else {
+                                        val dark = File(context.filesDir, "astro_dark_frame.jpg")
+                                        captureToFile(cap, dark, executor)
+                                        prefs.edit().putBoolean("dark_is_raw", false).putInt("dark_iso", manualIso).putLong("dark_exposure_ns", manualExposureNs).apply()
+                                        status = "JPEG dark frame saved"
+                                    }
                                 } catch (e: Exception) {
                                     status = "Dark frame failed: ${e.localizedMessage}"
                                 } finally {
@@ -369,9 +388,10 @@ private fun AstroCamApp() {
                         busy = true; progress = 0f; savedUri = null
                         scope.launch {
                             val files = mutableListOf<File>()
+                            val rawFiles = mutableListOf<File>()
                             val start = System.currentTimeMillis()
                             try {
-                                val frameCount = if (rawCaptureEnabled && rawAvailable) captureFrames.coerceIn(3, 10) else captureFrames.coerceIn(3, 30)
+                                val frameCount = if (rawCaptureEnabled && rawAvailable) captureFrames.coerceIn(3, 4) else captureFrames.coerceIn(3, 30)
                                 if (timerSeconds > 0) {
                                     for (seconds in timerSeconds downTo 1) {
                                         status = "Self timer: $seconds"
@@ -390,7 +410,7 @@ private fun AstroCamApp() {
                                         val rawFile = File(context.cacheDir, "astro_${stamp}_${index}.dng")
                                         captureToRawJpegFiles(capture, rawFile, file, executor)
                                         withContext(Dispatchers.IO) { copyRawDng(context, rawFile, "AstroCam_RAW_${stamp}.dng") }
-                                        rawFile.delete()
+                                        rawFiles.add(rawFile)
                                     } else {
                                         captureToFile(capture, file, executor)
                                     }
@@ -410,18 +430,28 @@ private fun AstroCamApp() {
                                         prefs.getInt("dark_iso", -1) == manualIso &&
                                         prefs.getLong("dark_exposure_ns", -1L) == manualExposureNs
                                 }
-                                val processed = withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance, usableDark) }
-                                val stackedBitmap = processed.bitmap
+                                val rawDark = File(context.filesDir, "astro_dark_frame.dng").takeIf {
+                                    rawCaptureEnabled && rawAvailable && prefs.getBoolean("dark_is_raw", false) &&
+                                        prefs.getInt("dark_iso", -1) == manualIso &&
+                                        prefs.getLong("dark_exposure_ns", -1L) == manualExposureNs
+                                }
+                                val stackedBitmap = if (rawCaptureEnabled && rawAvailable && rawFiles.size >= 2) {
+                                    status = "Developing and stacking Bayer sensor data from DNG frames"
+                                    withContext(Dispatchers.IO) { DngSensorStacker.stack(rawFiles, rawDark) }
+                                } else {
+                                    withContext(Dispatchers.IO) { AstroProcessor.process(files, selectedMode.name, autoEnhance, usableDark).bitmap }
+                                }
                                 progress = 0.90f
                                 status = "Applying denoise, hot-pixel cleanup, levels and detail tuning"
                                 val bitmap = withContext(Dispatchers.Default) { AstroImageEditor.apply(stackedBitmap, editorSettings) }
                                 stackedBitmap.recycle()
                                 progress = 0.94f
+                                lastHistogram = withContext(Dispatchers.Default) { AstroAdvancedProcessor.histogram(bitmap) }
                                 val uri = withContext(Dispatchers.IO) { saveBitmap(context, bitmap) }
                                 savedUri = uri
                                 bitmap.recycle()
                                 val photoName = queryDisplayName(context, uri) ?: "AstroCam_${System.currentTimeMillis()}.jpg"
-                                val session = CaptureSession(selectedMode.name, System.currentTimeMillis(), frameCount, processed.alignedFrames, photoName)
+                                val session = CaptureSession(selectedMode.name, System.currentTimeMillis(), frameCount, frameCount, photoName)
                                 sessions = (listOf(session) + sessions).take(200)
                                 prefs.edit().putString("sessions", sessionsToJson(sessions)).apply()
                                 if (saveOriginals) {
@@ -435,6 +465,7 @@ private fun AstroCamApp() {
                                 status = "Capture failed: ${e.localizedMessage ?: "camera error"}"; remaining = "--:--"
                             } finally {
                                 files.forEach { it.delete() }
+                                rawFiles.forEach { it.delete() }
                                 camera?.cameraControl?.setExposureCompensationIndex(exposureIndex)
                                 camera?.cameraControl?.enableTorch(torchEnabled)
                                 busy = false
@@ -466,13 +497,16 @@ private fun AstroCamApp() {
                     padding, darkTheme, { darkTheme = it; prefs.edit().putBoolean("amoled", it).apply() },
                     saveOriginals, { saveOriginals = it; prefs.edit().putBoolean("originals", it).apply() },
                     autoEnhance, { autoEnhance = it; prefs.edit().putBoolean("enhance", it).apply() },
-                    deviceInfo, editorSettings = editorSettings,
+                    deviceInfo, editorSettings = editorSettings, histogram = lastHistogram,
                     onEditorSettings = { value ->
                         editorSettings = value
                         prefs.edit()
                             .putFloat("editor_denoise", value.denoise).putFloat("editor_sharpen", value.sharpening)
                             .putFloat("editor_contrast", value.contrast).putFloat("editor_saturation", value.saturation)
-                            .putFloat("editor_black", value.blackPoint).putFloat("editor_white", value.whitePoint).apply()
+                            .putFloat("editor_black", value.blackPoint).putFloat("editor_white", value.whitePoint)
+                            .putFloat("editor_radial", value.radialDistortion).putFloat("editor_sky", value.skyProtection)
+                            .putFloat("curve_shadows", value.curveShadows).putFloat("curve_darks", value.curveDarks).putFloat("curve_lights", value.curveLights)
+                            .putFloat("curve_highlights", value.curveHighlights).apply()
                     },
                     status = status, onBackup = { backupLauncher.launch("AstroCam_Full_Backup.zip") },
                     onRestore = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed")) },
@@ -562,7 +596,7 @@ private fun CameraPage(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("RAW + JPEG / DNG", color = Color.White, fontSize = 12.sp)
-                        Text(if (rawAvailable) "RAW burst: up to 10 full-resolution DNG + JPEG frames" else "RAW not reported by active camera", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+                        Text(if (rawAvailable) "RAW sensor stack: 3–4 full-resolution DNG frames (memory-safe)" else "RAW not reported by active camera", color = Color(0xFF9AA6C4), fontSize = 10.sp)
                     if (rawAvailable && rawCaptureEnabled) Text("Each DNG is preserved as an original; star alignment and stacking use the paired JPEG frames. Native DNG-domain stacking is not claimed.", color = Color(0xFF8792AF), fontSize = 10.sp)
                     }
                     Switch(checked = rawCaptureEnabled, onCheckedChange = onRawCapture, enabled = rawAvailable && !busy)
@@ -710,7 +744,7 @@ private fun GalleryPhotoRow(photo: Pair<String, Uri>, onOpen: (Uri) -> Unit, onS
 private fun SettingsPage(
     padding: PaddingValues, amoled: Boolean, onAmoled: (Boolean) -> Unit,
     originals: Boolean, onOriginals: (Boolean) -> Unit, enhance: Boolean, onEnhance: (Boolean) -> Unit,
-    capabilities: String, editorSettings: EditorSettings, onEditorSettings: (EditorSettings) -> Unit,
+    capabilities: String, editorSettings: EditorSettings, histogram: AstroAdvancedProcessor.Histogram?, onEditorSettings: (EditorSettings) -> Unit,
     status: String, onBackup: () -> Unit, onRestore: () -> Unit, onReset: () -> Unit
 ) {
     Column(Modifier.fillMaxSize().padding(padding).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -726,6 +760,8 @@ private fun SettingsPage(
         }
         Divider(color = Color(0xFF293149))
         Text("IMAGE PROCESSING STUDIO", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        Text("LIVE HISTOGRAM • LAST PROCESSED IMAGE", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        if (histogram != null) HistogramPanel(histogram) else Text("Capture a photo to view its histogram here.", color = Color(0xFF8792AF), fontSize = 10.sp)
         Text("These controls are applied to the final stacked JPEG. Original DNG/JPEG frames remain unchanged.", color = Color(0xFF8792AF), fontSize = 10.sp)
         EditorSlider("Noise reduction", editorSettings.denoise, 0f..1f) { onEditorSettings(editorSettings.copy(denoise = it)) }
         EditorSlider("Star/detail sharpening", editorSettings.sharpening, 0f..1f) { onEditorSettings(editorSettings.copy(sharpening = it)) }
@@ -733,6 +769,16 @@ private fun SettingsPage(
         EditorSlider("Color saturation", editorSettings.saturation, 0f..2f) { onEditorSettings(editorSettings.copy(saturation = it)) }
         EditorSlider("Black point", editorSettings.blackPoint, 0f..64f) { onEditorSettings(editorSettings.copy(blackPoint = it)) }
         EditorSlider("White point", editorSettings.whitePoint, 191f..255f) { onEditorSettings(editorSettings.copy(whitePoint = it)) }
+        Divider(color = Color(0xFF293149))
+        Text("TONE CURVE • RGB CHANNELS LINKED", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        EditorSlider("Shadow curve point", editorSettings.curveShadows, 0f..100f) { onEditorSettings(editorSettings.copy(curveShadows = it)) }
+        EditorSlider("Dark-tone curve point", editorSettings.curveDarks, 40f..170f) { onEditorSettings(editorSettings.copy(curveDarks = it)) }
+        EditorSlider("Mid-highlight curve point", editorSettings.curveLights, 120f..255f) { onEditorSettings(editorSettings.copy(curveLights = it)) }
+        EditorSlider("Highlight curve point", editorSettings.curveHighlights, 180f..255f) { onEditorSettings(editorSettings.copy(curveHighlights = it)) }
+        Text("OPTICAL & SKY TOOLS", color = Color(0xFF9AA6C4), fontSize = 10.sp)
+        EditorSlider("Radial lens correction", editorSettings.radialDistortion, -0.25f..0.25f) { onEditorSettings(editorSettings.copy(radialDistortion = it)) }
+        EditorSlider("Sky-only noise protection", editorSettings.skyProtection, 0f..1f) { onEditorSettings(editorSettings.copy(skyProtection = it)) }
+        Text("Sky mask is a conservative colour/position heuristic, not AI segmentation. Lens correction is generic radial correction; calibrated lens profiles are not yet included.", color = Color(0xFF8792AF), fontSize = 10.sp)
         OutlinedButton(onClick = { onEditorSettings(EditorSettings()) }, modifier = Modifier.fillMaxWidth()) { Text("Reset image controls") }
         Text("BACKUP & RESTORE", color = Color(0xFF9AA6C4), fontSize = 10.sp)
         Text(status, color = Color(0xFF65E4C5), fontSize = 11.sp)
@@ -742,6 +788,25 @@ private fun SettingsPage(
         }
         OutlinedButton(onClick = onReset, modifier = Modifier.fillMaxWidth()) { Text("Reset preferences") }
         Text("ZIP backup includes preferences, capture history, processed photos and saved original frames. Restore adds photos to Pictures/AstroCam.", color = Color(0xFF8792AF), fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun HistogramPanel(data: AstroAdvancedProcessor.Histogram) {
+    Surface(color = Color(0xFF080D19), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+        Canvas(Modifier.fillMaxWidth().height(112.dp).padding(8.dp)) {
+            val maxCount = (data.luminance.maxOrNull() ?: 1).coerceAtLeast(1).toFloat()
+            val series = listOf(data.red to Color(0xFFFF7070), data.green to Color(0xFF70E6A0), data.blue to Color(0xFF78A9FF), data.luminance to Color.White)
+            for ((values, tint) in series) {
+                for (i in 0 until 255) {
+                    val x1 = size.width * i / 255f
+                    val x2 = size.width * (i + 1) / 255f
+                    val y1 = size.height - size.height * values[i] / maxCount
+                    val y2 = size.height - size.height * values[i + 1] / maxCount
+                    drawLine(tint.copy(alpha = if (tint == Color.White) 0.85f else 0.45f), Offset(x1,y1), Offset(x2,y2), strokeWidth = 1.dp.toPx())
+                }
+            }
+        }
     }
 }
 
