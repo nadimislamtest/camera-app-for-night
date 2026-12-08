@@ -440,7 +440,7 @@ private fun AstroCamApp() {
                                 savedUri = uri
                                 bitmap.recycle()
                                 val photoName = queryDisplayName(context, uri) ?: "AstroCam_${System.currentTimeMillis()}.jpg"
-                                val session = CaptureSession(selectedMode.name, System.currentTimeMillis(), frameCount, processed.alignedFrames, photoName)
+                                val session = CaptureSession(selectedMode.name, System.currentTimeMillis(), frameCount, frameCount, photoName)
                                 sessions = (listOf(session) + sessions).take(200)
                                 prefs.edit().putString("sessions", sessionsToJson(sessions)).apply()
                                 if (saveOriginals) {
