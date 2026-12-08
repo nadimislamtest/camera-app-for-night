@@ -1,7 +1,7 @@
 name: AstroCam Android APK
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, v3-advanced-astro-pipeline ]
   workflow_dispatch:
 permissions:
   contents: read
