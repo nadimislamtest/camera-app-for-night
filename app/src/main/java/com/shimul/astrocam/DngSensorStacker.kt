@@ -123,8 +123,10 @@ internal object DngSensorStacker {
             repeat(amount) { pixels[dest++]=if(bits==16) d.short.toInt() and 65535 else d.get().toInt() and 255 }
         }
         require(dest==pixels.size) { "DNG pixel data incomplete" }
-        val cfa=values(33422).map { it.toInt() }.toIntArray().ifEmpty { intArrayOf(0,1,1,2) }
-        require(cfa.size>=4) { "Unsupported CFA pattern" }
+        val repeatPattern=values(33421)
+        require(repeatPattern.size>=2 && repeatPattern[0]==2L && repeatPattern[1]==2L) { "Only 2×2 Bayer CFA DNGs are currently supported" }
+        val cfa=values(33422).map { it.toInt() }.toIntArray()
+        require(cfa.size==4 && cfa.all { it in 0..2 }) { "Unsupported Bayer CFA pattern" }
         val black=scalar(50714,0).toInt()
         val white=scalar(50717,((1 shl bits)-1).toLong()).toInt().coerceAtLeast(black+1)
         return RawFrame(w,h,bits,pixels,black,white,cfa)
